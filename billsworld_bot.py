@@ -9,7 +9,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 BOT_TOKEN=os.environ["BOT_TOKEN"]; PAYSTACK_SECRET=os.environ["PAYSTACK_SECRET"]
 VTU_API_KEY=os.environ["VTU_API_KEY"]; VTU_USER_ID=os.environ.get("VTU_USER_ID","")
-NET={"MTN":"01","GLO":"02","9MOBILE":"03","【entity-AIRTEL¦canonical_name=AIRTEL】":"04"}
+NET={"MTN":"01","GLO":"02","9MOBILE":"03","AIRTEL":"04"}
 pending={}; state={}
 try: DB=json.load(open("balances.json"))
 except Exception: DB={"bal":{},"used":[]}
@@ -35,12 +35,13 @@ async def text(update,context):
         kb=InlineKeyboardMarkup([[InlineKeyboardButton(f"Pay N{amt} on Paystack",url=url)],[InlineKeyboardButton("I Have Paid - Add Balance",callback_data=f"paid:{ref}")]])
         await update.message.reply_text(f"Top up N{amt}\nTap Pay, pay, come back and tap I Have Paid.",reply_markup=kb); return
     if st in ("air","data"):
+        # air: MTN 08141234567 100   data: 08141234567
         if st=="data":
             if len(parts)!=1 or len(parts[0])!=11 or not parts[0].isdigit(): await update.message.reply_text("Send MTN number only. Example: 08141234567"); return
             net,phone,amt,cost="MTN",parts[0],0,500
         else:
             if len(parts)!=3 or parts[0] not in NET or len(parts[1])!=11 or not parts[1].isdigit() or not parts[2].isdigit():
-                await update.message.reply_text("Send like: MTN 08141234567 100\nNetworks: MTN, GLO, 【entity-AIRTEL¦canonical_name=AIRTEL】, 9MOBILE"); return
+                await update.message.reply_text("Send like: MTN 08141234567 100\nNetworks: MTN, GLO, AIRTEL, 9MOBILE"); return
             net,phone,amt=parts[0],parts[1],int(parts[2]); cost=int(round(amt*1.20))
             if amt<50: await update.message.reply_text("Minimum airtime is N50."); return
         if bal(uid)<cost:
