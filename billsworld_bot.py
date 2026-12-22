@@ -22,7 +22,7 @@ def menu(uid):
       [InlineKeyboardButton("Top Up Balance",callback_data="topup"),InlineKeyboardButton(f"My Balance: N{bal(uid)}",callback_data="bal")],
       [InlineKeyboardButton("Buy Airtime",callback_data="air"),InlineKeyboardButton("Buy MTN 1GB Data - N500",callback_data="data")]])
 async def welcome(msg,uid):
-    await msg.reply_text(f"Welcome to Bills World\nYour balance: N{bal(uid)}\nAirtime: N100 = N120 from balance\nMTN 1GB Data = N500 from balance",reply_markup=menu(uid))
+    await msg.reply_text(f"Welcome to Bills World\nYour balance: N{bal(uid)}\nAirtime: N100 = N100 from balance\nMTN 1GB Data = N500 from balance",reply_markup=menu(uid))
 async def text(update,context):
     uid=update.effective_user.id; t=update.message.text.strip(); parts=t.upper().split(); st=state.get(uid)
     if st=="topup_amt":
@@ -42,7 +42,7 @@ async def text(update,context):
         else:
             if len(parts)!=3 or parts[0] not in NET or len(parts[1])!=11 or not parts[1].isdigit() or not parts[2].isdigit():
                 await update.message.reply_text("Send like: MTN 08141234567 100\nNetworks: MTN, GLO, AIRTEL, 9MOBILE"); return
-            net,phone,amt=parts[0],parts[1],int(parts[2]); cost=int(round(amt*1.20))
+            net,phone,amt=parts[0],parts[1],int(parts[2]); cost=int(round(amt*1))
             if amt<50: await update.message.reply_text("Minimum airtime is N50."); return
         if bal(uid)<cost:
             await update.message.reply_text(f"Balance low. Need N{cost}, you have N{bal(uid)}. Top up first.",reply_markup=menu(uid)); return
