@@ -1,120 +1,218 @@
-import os, threading, time, json, requests
-from http.server import BaseHTTPRequestHandler, HTTPServer
-class H(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"Bills World Bot running")
-    def log_message(self, *a): pass
-threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT",10000))),H).serve_forever(),daemon=True).start()
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, MessageHandler, CallbackQueryHandler, ContextTypes, filters
-BOT_TOKEN=os.environ["BOT_TOKEN"]; PAYSTACK_SECRET=os.environ["PAYSTACK_SECRET"]
-VTU_API_KEY=os.environ["VTU_API_KEY"]; VTU_USER_ID=os.environ.get("VTU_USER_ID","")
-NET={"MTN":"01","GLO":"02","9MOBILE":"03","【entity-AIRTEL¦canonical_name=AIRTEL】":"04"}
-state={}; orders={}
-REDIS_URL=os.environ.get("UPSTASH_REDIS_REST_URL","").strip().strip('"').strip("'").rstrip("/")
-REDIS_TOKEN=os.environ.get("UPSTASH_REDIS_REST_TOKEN","").strip().strip('"').strip("'")
-if REDIS_TOKEN.startswith("http") and not REDIS_URL.startswith("http"):
-    REDIS_URL,REDIS_TOKEN=REDIS_TOKEN.rstrip("/"),REDIS_URL; print("DB keys were swapped, auto-fixed",flush=True)
-print("DB config url_ok",REDIS_URL.startswith("https://"),"token_set",bool(REDIS_TOKEN),flush=True)
-DB_OK=False
-def load_db():
-    global DB_OK
-    if REDIS_URL and REDIS_TOKEN:
-        try:
-            r=requests.get(f"{REDIS_URL}/get/billsworld_db",headers={"Authorization":f"Bearer {REDIS_TOKEN}"},timeout=15)
-            print("DB load status",r.status_code,flush=True)
-            if r.status_code==200:
-                DB_OK=True; j=r.json()
-                if j.get("result"):
-                    d=json.loads(j["result"]); d.setdefault("bal",{}); d.setdefault("used",[]); d.setdefault("pending",{}); return d
-                return {"bal":{},"used":[],"pending":{}}
-        except Exception as e: print("DB load failed",e,flush=True)
-    return {"bal":{},"used":[],"pending":{}}
-DB=load_db(); pending=DB["pending"]; print("DB load ok",DB_OK,"users",len(DB["bal"]),flush=True)
-def save():
-    if not DB_OK: print("DB save blocked load failed",flush=True); return False
-    try:
-        r=requests.post(f"{REDIS_URL}/set/billsworld_db",headers={"Authorization":f"Bearer {REDIS_TOKEN}"},data=json.dumps(DB),timeout=15)
-        print("DB save",r.status_code,flush=True); return r.status_code==200
-    except Exception as e: print("DB save failed",e,flush=True); return False
-def bal(uid): return DB["bal"].get(str(uid),0)
-def menu(uid):
-    return InlineKeyboardMarkup([[InlineKeyboardButton("Top Up Balance",callback_data="topup"),InlineKeyboardButton(f"My Balance: N{bal(uid)}",callback_data="bal")],[InlineKeyboardButton("Buy Airtime",callback_data="air"),InlineKeyboardButton("Buy MTN 1GB Data - N500",callback_data="data")]])
-async def welcome(msg,uid):
-    await msg.reply_text(f"Welcome to Bills World\nYour balance: N{bal(uid)}\nAirtime: N100 = N100 from balance\nMTN 1GB Data = N500 from balance\nNo verification needed",reply_markup=menu(uid))
-async def text(update,context):
-    uid=update.effective_user.id; t=update.message.text.strip(); parts=t.upper().split(); st=state.get(uid)
-    if st=="topup_amt":
-        if not DB_OK: await update.message.reply_text("Balance system checking. Try again in 1 minute. Do not pay yet."); return
-        if not t.isdigit() or int(t)<100: await update.message.reply_text("Send top up amount, minimum N100. Example: 1000"); return
-        amt=int(t); ref=f"BWT{int(time.time())}{uid}"; pending[ref]={"uid":uid,"amt":amt}
-        if not save(): pending.pop(ref,None); await update.message.reply_text("Balance system not ready. Do not pay yet. Try again in 1 minute."); return
-        r=requests.post("https://api.paystack.co/transaction/initialize",json={"email":f"{uid}@billsworld.shop","amount":amt*100,"reference":ref},headers={"Authorization":f"Bearer {PAYSTACK_SECRET}"},timeout=30).json()
-        url=(r.get("data") or {}).get("authorization_url")
-        if not url: await update.message.reply_text("Payment link failed. Try again."); return
+import os, math, time, uuid, threading, requests
+from flask import Flask
+
+BOT_TOKEN=os.environ["BOT_TOKEN"]
+VTU_USER_ID=os.environ["VTU_USER_ID"]
+VTU_API_KEY=os.environ["VTU_API_KEY"]
+PAYSTACK_SECRET=os.environ["PAYSTACK_SECRET"]
+UPSTASH_URL=os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
+UPSTASH_TOKEN=os.environ["UPSTASH_REDIS_REST_TOKEN"]
+
+TG=f"https://api.telegram.org/bot{BOT_TOKEN}"
+CK="https://www.nellobytesystems.com"
+NETWORKS={"01":"MTN","02":"Glo","03":"9mobile","04":"【entity-Airtel¦canonical_name=Airtel】"}
+state={}
+cache={"t":0,"plans":[]}
+app=Flask(__name__)
+
+@app.route("/")
+def home(): return "Bills World bot running"
+
+def redis(*cmd):
+    r=requests.post(UPSTASH_URL,headers={"Authorization":f"Bearer {UPSTASH_TOKEN}"},json=list(cmd),timeout=15)
+    return r.json().get("result")
+
+def balance(uid):
+    return int(float(redis("GET",f"bw:bal:{uid}") or 0))
+
+def set_balance(uid,amount):
+    redis("SET",f"bw:bal:{uid}",int(amount))
+
+def send(chat,text,buttons=None):
+    data={"chat_id":chat,"text":text}
+    if buttons: data["reply_markup"]={"inline_keyboard":buttons}
+    requests.post(f"{TG}/sendMessage",json=data,timeout=15)
+
+def menu(chat,uid):
+    send(chat,f"Bills World\nWallet balance: ₦{balance(uid):,}\n\nChoose service:",[
+        [{"text":"💰 Top Up Wallet","callback_data":"topup"}],
+        [{"text":"📱 Buy Airtime","callback_data":"airtime"}],
+        [{"text":"🌐 Buy Data","callback_data":"data"}],
+        [{"text":"💳 My Balance","callback_data":"balance"}],
+    ])
+
+def selling_price(cost):
+    return int(math.ceil((float(cost)*1.20)/50.0)*50)
+
+def find_plans(obj,network=""):
+    found=[]
+    if isinstance(obj,dict):
+        keys={str(k).lower():k for k in obj}
+        pk=next((keys[k] for k in keys if "price" in k or k in ("amount","cost")),None)
+        ck=next((keys[k] for k in keys if "product_code" in k or k in ("code","dataplan","plan_code","id")),None)
+        nk=next((keys[k] for k in keys if "product_name" in k or k in ("name","plan","description","title")),None)
+        netk=next((keys[k] for k in keys if "network" in k),None)
+        if pk and ck and nk:
+            try:
+                cost=float(str(obj[pk]).replace(",","").replace("₦",""))
+                found.append({"network":str(obj.get(netk,network)) if netk else network,
+                              "code":str(obj[ck]),"name":str(obj[nk]),
+                              "cost":cost,"price":selling_price(cost)})
+            except: pass
+        for k,v in obj.items(): found+=find_plans(v,str(k))
+    elif isinstance(obj,list):
+        for x in obj: found+=find_plans(x,network)
+    return found
+
+def get_plans(force=False):
+    if not force and time.time()-cache["t"]<300 and cache["plans"]:
+        return cache["plans"]
+    r=requests.get(f"{CK}/APIDatabundlePlansV3.asp",params={"UserID":VTU_USER_ID},timeout=20)
+    plans=find_plans(r.json())
+    unique={}
+    for p in plans:
+        key=(p["network"].lower(),p["code"])
+        if key not in unique or p["cost"]<unique[key]["cost"]: unique[key]=p
+    cache["plans"]=sorted(unique.values(),key=lambda x:x["price"])
+    cache["t"]=time.time()
+    return cache["plans"]
+
+def plan_matches(plan,code):
+    n=plan["network"].lower()
+    names={"01":["01","1","mtn"],"02":["02","2","glo"],"03":["03","3","9mobile","etisalat","t2"],"04":["04","4","airtel"]}
+    return any(x==n or x in n for x in names[code])
+
+def ck_buy(endpoint,params):
+    params.update({"UserID":VTU_USER_ID,"APIKey":VTU_API_KEY,
+                   "RequestID":uuid.uuid4().hex[:20],"CallBackURL":"https://example.com/callback"})
+    r=requests.get(f"{CK}/{endpoint}",params=params,timeout=30)
+    return r.json()
+
+def delivered(result):
+    s=str(result).upper()
+    return "ORDER_COMPLETED" in s or "ORDER_RECEIVED" in s or '"STATUSCODE": "200"' in s or '"STATUSCODE": "100"' in s
+
+def handle_callback(cb):
+    uid=str(cb["from"]["id"]); chat=cb["message"]["chat"]["id"]; data=cb["data"]
+    requests.post(f"{TG}/answerCallbackQuery",json={"callback_query_id":cb["id"]},timeout=10)
+    if data=="balance": menu(chat,uid)
+    elif data=="topup":
+        state[uid]={"step":"topup_amount"}
+        send(chat,"Enter top-up amount in Naira. Example: 500")
+    elif data=="airtime":
+        buttons=[[{"text":name,"callback_data":f"airnet:{code}"}] for code,name in NETWORKS.items()]
+        send(chat,"Choose airtime network:",buttons)
+    elif data.startswith("airnet:"):
+        state[uid]={"step":"airtime_phone","network":data.split(":")[1]}
+        send(chat,"Enter phone number for airtime. Example: 08012345678")
+    elif data=="data":
+        buttons=[[{"text":name,"callback_data":f"datanet:{code}"}] for code,name in NETWORKS.items()]
+        send(chat,"Choose data network:",buttons)
+    elif data.startswith("datanet:"):
+        code=data.split(":")[1]
+        plans=[p for p in get_plans() if plan_matches(p,code)][:30]
+        if not plans:
+            send(chat,"No data plans returned from API right now. Try again in 5 minutes."); return
+        buttons=[[{"text":f'{p["name"][:45]} - ₦{p["price"]:,}',
+                   "callback_data":f'plan:{code}:{p["code"]}:{p["price"]}'}] for p in plans]
+        send(chat,f"Choose {NETWORKS[code]} data plan. Prices update automatically:",buttons)
+    elif data.startswith("plan:"):
+        _,code,plan_code,price=data.split(":")
+        # automatic price re-check before selling
+        fresh=[p for p in get_plans(force=True) if plan_matches(p,code) and p["code"]==plan_code]
+        if not fresh:
+            send(chat,"This plan is no longer available. Open Buy Data again."); return
+        p=fresh[0]
+        if p["price"]!=int(price):
+            send(chat,f'Price changed automatically.\n{p["name"]}\nNew price: ₦{p["price"]:,}\nOpen Buy Data again to confirm.'); return
+        state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"name":p["name"]}
+        send(chat,f'{p["name"]} - ₦{p["price"]:,}\nEnter phone number for data:')
+    elif data.startswith("verify:"):
+        ref=data.split(":",1)[1]
+        if redis("GET",f"bw:paid:{ref}"):
+            send(chat,"This payment was already credited."); menu(chat,uid); return
+        r=requests.get(f"https://api.paystack.co/transaction/verify/{ref}",
+                       headers={"Authorization":f"Bearer {PAYSTACK_SECRET}"},timeout=20).json()
+        d=r.get("data",{})
+        if d.get("status")=="success":
+            amount=int(d["amount"])//100
+            redis("SET",f"bw:paid:{ref}","1")
+            set_balance(uid,balance(uid)+amount)
+            send(chat,f"Top-up successful: ₦{amount:,}")
+        else:
+            send(chat,"Payment not confirmed yet. Pay first, then tap verify again.")
+        menu(chat,uid)
+
+def handle_message(msg):
+    uid=str(msg["from"]["id"]); chat=msg["chat"]["id"]; text=msg.get("text","").strip()
+    if text.startswith("/start"):
+        state.pop(uid,None); menu(chat,uid); return
+    st=state.get(uid,{})
+    if st.get("step")=="topup_amount":
+        if not text.isdigit() or int(text)<100:
+            send(chat,"Enter amount from ₦100 upward. Example: 500"); return
+        amount=int(text); ref="BW"+uuid.uuid4().hex[:16]
+        r=requests.post("https://api.paystack.co/transaction/initialize",
+            headers={"Authorization":f"Bearer {PAYSTACK_SECRET}"},
+            json={"email":f"{uid}@billsworld.example.com","amount":amount*100,"reference":ref},timeout=20).json()
+        url=r.get("data",{}).get("authorization_url")
+        if not url:
+            send(chat,"Top-up link failed. Try again."); return
         state.pop(uid,None)
-        kb=InlineKeyboardMarkup([[InlineKeyboardButton(f"Pay N{amt} on Paystack",url=url)],[InlineKeyboardButton("I Have Paid - Add Balance",callback_data=f"paid:{ref}")]])
-        await update.message.reply_text(f"Top up N{amt}\nTap Pay, pay, come back and tap I Have Paid.",reply_markup=kb); return
-    if st in ("air","data"):
-        if st=="data":
-            if len(parts)!=1 or len(parts[0])!=11 or not parts[0].isdigit(): await update.message.reply_text("Send MTN number only. Example: 08141234567"); return
-            net,phone,amt,cost="MTN",parts[0],0,500
+        send(chat,f"Pay ₦{amount:,} here:\n{url}\n\nAfter payment, tap verify:",[
+            [{"text":"✅ I Have Paid, Verify","callback_data":f"verify:{ref}"}]])
+    elif st.get("step")=="airtime_phone":
+        if not (text.isdigit() and len(text)==11):
+            send(chat,"Enter correct 11-digit phone number."); return
+        state[uid]={"step":"airtime_amount","network":st["network"],"phone":text}
+        send(chat,"Enter airtime amount. Minimum ₦50. Example: 100")
+    elif st.get("step")=="airtime_amount":
+        if not text.isdigit() or int(text)<50:
+            send(chat,"Enter amount from ₦50 upward."); return
+        amount=int(text)
+        if balance(uid)<amount:
+            send(chat,f"Insufficient balance. Your balance is ₦{balance(uid):,}. Top up first."); menu(chat,uid); return
+        result=ck_buy("APIAirtimeV1.asp",{"MobileNetwork":st["network"],"Amount":amount,"MobileNumber":st["phone"]})
+        state.pop(uid,None)
+        if delivered(result):
+            set_balance(uid,balance(uid)-amount)
+            send(chat,f"Delivered: {NETWORKS[st['network']]} ₦{amount:,} airtime to {st['phone']}\nBalance left: ₦{balance(uid):,}")
         else:
-            if len(parts)!=3 or parts[0] not in NET or len(parts[1])!=11 or not parts[1].isdigit() or not parts[2].isdigit():
-                await update.message.reply_text("Send like: MTN 08141234567 100\nNetworks: MTN, GLO, 【entity-AIRTEL¦canonical_name=AIRTEL】, 9MOBILE"); return
-            net,phone,amt=parts[0],parts[1],int(parts[2]); cost=amt
-            if amt<50: await update.message.reply_text("Minimum airtime is N50."); return
-        if bal(uid)<cost:
-            await update.message.reply_text(f"Balance low. Need N{cost}, you have N{bal(uid)}. Top up first.",reply_markup=menu(uid)); return
-        label="MTN 1GB Data" if st=="data" else f"{net} N{amt} airtime"
-        oid=f"{int(time.time())}{uid}"; orders[oid]={"uid":uid,"kind":st,"net":net,"phone":phone,"amt":amt,"cost":cost,"label":label}
-        kb=InlineKeyboardMarkup([[InlineKeyboardButton("Confirm - Deliver",callback_data=f"confirm:{oid}"),InlineKeyboardButton("Cancel",callback_data=f"cancel:{oid}")]])
-        await update.message.reply_text(f"Check well before delivery:\n{label}\nNumber: {phone}\nCharge: N{cost}\nBalance after: N{bal(uid)-cost}\n\nIs number correct?",reply_markup=kb); return
-    await welcome(update.message,uid)
-async def button(update,context):
-    q=update.callback_query; uid=q.from_user.id; await q.answer()
-    if q.data=="bal": await q.message.reply_text(f"Your balance: N{bal(uid)}",reply_markup=menu(uid))
-    elif q.data=="topup": state[uid]="topup_amt"; await q.message.reply_text("How much top up? Send amount. Example: 1000")
-    elif q.data=="air": state[uid]="air"; await q.message.reply_text("Send: NETWORK number amount\nExample: MTN 08141234567 100")
-    elif q.data=="data": state[uid]="data"; await q.message.reply_text("MTN 1GB Data = N500 from balance.\nSend MTN number. Example: 08141234567")
-    elif q.data.startswith("cancel:"):
-        orders.pop(q.data.split(":",1)[1],None); state.pop(uid,None)
-        await q.message.reply_text(f"Cancelled. Balance not charged.\nYour balance: N{bal(uid)}",reply_markup=menu(uid))
-    elif q.data.startswith("confirm:"):
-        o=orders.pop(q.data.split(":",1)[1],None)
-        if not o or o["uid"]!=uid: await q.message.reply_text("Order expired. Try again.",reply_markup=menu(uid)); return
-        if bal(uid)<o["cost"]: await q.message.reply_text(f"Balance low. Need N{o['cost']}, you have N{bal(uid)}.",reply_markup=menu(uid)); return
-        ref=f"BW{int(time.time())}{uid}"
-        if o["kind"]=="data":
-            params={"UserID":VTU_USER_ID,"APIKey":VTU_API_KEY,"MobileNetwork":"01","DataPlan":"4","MobileNumber":o["phone"],"RequestID":ref,"CallBackURL":"https://billsworld.onrender.com/"}; url="https://www.nellobytesystems.com/APIDatabundleV1.asp"
+            send(chat,"Delivery failed. Your balance was not charged.")
+        menu(chat,uid)
+    elif st.get("step")=="data_phone":
+        if not (text.isdigit() and len(text)==11):
+            send(chat,"Enter correct 11-digit phone number."); return
+        price=int(st["price"])
+        if balance(uid)<price:
+            send(chat,f"Insufficient balance. Price is ₦{price:,}. Your balance is ₦{balance(uid):,}."); menu(chat,uid); return
+        # final automatic price check
+        fresh=[p for p in get_plans(force=True) if plan_matches(p,st["network"]) and p["code"]==st["plan"]]
+        if not fresh or fresh[0]["price"]!=price:
+            send(chat,"Price changed automatically. Open Buy Data again to see new price."); state.pop(uid,None); menu(chat,uid); return
+        result=ck_buy("APIDatabundleV1.asp",{"MobileNetwork":st["network"],"DataPlan":st["plan"],"MobileNumber":text})
+        state.pop(uid,None)
+        if delivered(result):
+            set_balance(uid,balance(uid)-price)
+            send(chat,f"Delivered: {st['name']} to {text}\nCharged: ₦{price:,}\nBalance left: ₦{balance(uid):,}")
         else:
-            params={"UserID":VTU_USER_ID,"APIKey":VTU_API_KEY,"MobileNetwork":NET[o["net"]],"Amount":o["amt"],"MobileNumber":o["phone"],"RequestID":ref,"CallBackURL":"https://billsworld.onrender.com/"}; url="https://www.nellobytesystems.com/APIAirtimeV1.asp"
-        await q.message.reply_text("Delivering...")
-        try: vj=requests.get(url,params=params,timeout=30).json()
-        except Exception: vj={}
-        if str(vj.get("status")) in ("ORDER_RECEIVED","ORDER_COMPLETED") or str(vj.get("statuscode")) in ("100","200"):
-            DB["bal"][str(uid)]=bal(uid)-o["cost"]
-            if not save(): print("CRITICAL delivered but save failed",uid,flush=True)
-            state.pop(uid,None)
-            await q.message.reply_text(f"Delivered: {o['label']} to {o['phone']}\nCharged: N{o['cost']}\nBalance left: N{bal(uid)}",reply_markup=menu(uid))
-        else:
-            await q.message.reply_text(f"Delivery failed: {vj.get('status','NO_RESPONSE')}. Balance not charged. Try again later.",reply_markup=menu(uid))
-    elif q.data.startswith("paid:"):
-        ref=q.data.split(":",1)[1]
-        if ref in DB["used"]: await q.message.reply_text(f"Already added. Balance: N{bal(uid)}",reply_markup=menu(uid)); return
-        o=pending.get(ref)
-        if not o: await q.message.reply_text("Top up not found. Tap Top Up Balance again."); return
-        await q.message.reply_text("Checking payment...")
-        r=requests.get(f"https://api.paystack.co/transaction/verify/{ref}",headers={"Authorization":f"Bearer {PAYSTACK_SECRET}"},timeout=30).json(); d=r.get("data") or {}
-        if d.get("status")!="success" or int(d.get("amount",0))<o["amt"]*100:
-            await q.message.reply_text("Payment not confirmed yet. Pay first, wait 10 seconds, tap I Have Paid again."); return
-        DB["used"].append(ref); DB["bal"][str(uid)]=bal(uid)+o["amt"]; pending.pop(ref,None)
-        if not save():
-            DB["used"].remove(ref); DB["bal"][str(uid)]=bal(uid)-o["amt"]; pending[ref]=o
-            await q.message.reply_text("Payment confirmed but balance save failed. Tap I Have Paid again in 1 minute. Do not pay again."); return
-        await q.message.reply_text(f"Balance added: N{o['amt']}\nYour balance: N{bal(uid)}",reply_markup=menu(uid))
-def main():
-    app=Application.builder().token(BOT_TOKEN).build()
-    app.add_handler(CallbackQueryHandler(button)); app.add_handler(MessageHandler(filters.TEXT,text))
-    print("Bills World Bot running",flush=True); app.run_polling()
-if __name__=="__main__": main()
+            send(chat,"Data delivery failed. Your balance was not charged.")
+        menu(chat,uid)
+    else:
+        menu(chat,uid)
+
+def poll():
+    offset=0
+    while True:
+        try:
+            r=requests.get(f"{TG}/getUpdates",params={"timeout":30,"offset":offset},timeout=40).json()
+            for u in r.get("result",[]):
+                offset=u["update_id"]+1
+                if "callback_query" in u: handle_callback(u["callback_query"])
+                elif "message" in u: handle_message(u["message"])
+        except Exception as e:
+            print("poll error",e); time.sleep(5)
+
+if __name__=="__main__":
+    threading.Thread(target=poll,daemon=True).start()
+    app.run(host="0.0.0.0",port=int(os.environ.get("PORT",10000)))
