@@ -9,7 +9,7 @@ PAYSTACK_SECRET = os.environ.get("PAYSTACK_SECRET", "")
 OWNER_RESTORE_CODE = os.environ.get("OWNER_RESTORE_CODE", "")
 TG = f"https://api.telegram.org/bot{BOT_TOKEN}"
 CK = "https://www.nellobytesystems.com"
-NETWORKS = {"01": "MTN", "02": "Glo", "03": "9mobile", "04": "【entity-Airtel¦canonical_name=Airtel】"}
+NETWORKS = {"01": "MTN", "02": "Glo", "03": "9mobile", "04": "Airtel"}
 state = {}
 cache = {"t": 0, "plans": []}
 
@@ -20,6 +20,7 @@ def send(chat, text, buttons=None):
     requests.post(f"{TG}/sendMessage", json=data, timeout=15)
 
 def edit(chat, message_id, text, buttons=None):
+    # Edit same message so Buy button does not bring list again
     data = {"chat_id": chat, "message_id": message_id, "text": text}
     if buttons:
         data["reply_markup"] = {"inline_keyboard": buttons}
@@ -77,7 +78,7 @@ def get_plans(force=False):
         key = (p["network"].lower(), p["code"])
         if key not in unique or p["cost"] < unique[key]["cost"]:
             unique[key] = p
-                cache["plans"] = sorted(unique.values(), key=lambda x: x["price"])
+    cache["plans"] = sorted(unique.values(), key=lambda x: x["price"])
     cache["t"] = time.time()
     return cache["plans"]
 
@@ -161,7 +162,7 @@ def handle_callback(cb):
     elif data.startswith("verify:"):
         ref = data.split(":", 1)[1]
         if ref in DB["used"]:
-            edit(chat, mid, f"This payment was already credited.\nWallet balance: ₦{bal(uid):,}", menu_buttons()) 
+            edit(chat, mid, f"This payment was already credited.\nWallet balance: ₦{bal(uid):,}", menu_buttons())
             return
         pending = DB["pending"].get(ref)
         if not pending or str(pending.get("uid")) != uid:
@@ -252,7 +253,7 @@ def handle_message(msg):
             deduct_balance(uid, charge)
             send(chat, f"Delivered: {NETWORKS[st['network']]} ₦{amount:,} airtime to {st['phone']}\nCharged: ₦{charge:,}\nBalance left: ₦{bal(uid):,}")
         else:
-                        send(chat, "Delivery failed. Your balance was not charged.")
+            send(chat, "Delivery failed. Your balance was not charged.")
         menu(chat, uid)
     elif st.get("step") == "data_phone":
         if not (text.isdigit() and len(text) == 11):
