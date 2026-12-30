@@ -6,6 +6,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 VTU_USER_ID = os.environ.get("VTU_USER_ID", "")
 VTU_API_KEY = os.environ.get("VTU_API_KEY", "")
 PAYSTACK_SECRET = os.environ.get("PAYSTACK_SECRET", "")
+PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
 OWNER_RESTORE_CODE = os.environ.get("OWNER_RESTORE_CODE", "")
 PUBLIC_URL = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
 TG = f"https://api.telegram.org/bot{BOT_TOKEN}"
@@ -28,14 +29,14 @@ def edit(chat, message_id, text, buttons=None):
 def menu_buttons():
     rows = []
     if PUBLIC_URL:
-        rows.append([{"text": "🌍 Open Bills World App", "web_app": {"url": PUBLIC_URL + "/app"}}])
-    rows += [[{"text": "💰 Top Up Wallet", "callback_data": "topup"}], [{"text": "📱 Buy Airtime", "callback_data": "airtime"}], [{"text": "🌐 Buy Data", "callback_data": "data"}], [{"text": "💳 My Balance", "callback_data": "balance"}]]
+        rows.append([{"text": "Open Bills World App", "web_app": {"url": PUBLIC_URL + "/app"}}])
+    rows += [[{"text": "Top Up Wallet", "callback_data": "topup"}], [{"text": "Buy Airtime", "callback_data": "airtime"}], [{"text": "Buy Data", "callback_data": "data"}], [{"text": "My Balance", "callback_data": "balance"}]]
     return rows
 def menu(chat, uid):
     if not DB_OK:
         send(chat, "Wallet temporarily unavailable. Try again shortly.")
         return
-    send(chat, f"Bills World\nWallet balance: ₦{bal(uid):,}\n\nChoose service:", menu_buttons())
+    send(chat, f"Bills World\nWallet balance: NGN {bal(uid):,}\n\nChoose service:", menu_buttons())
 def selling_price(cost):
     return int(math.ceil((float(cost) * 1.20) / 50.0) * 50)
 def find_plans(obj, network=""):
@@ -48,7 +49,7 @@ def find_plans(obj, network=""):
         netk = next((keys[k] for k in keys if "network" in k), None)
         if pk and ck and nk:
             try:
-                cost = float(str(obj[pk]).replace(",", "").replace("₦", ""))
+                cost = float(str(obj[pk]).replace(",", ""))
                 found.append({"network": str(obj.get(netk, network)) if netk else network, "code": str(obj[ck]), "name": str(obj[nk]), "cost": cost, "price": selling_price(cost)})
             except Exception:
                 pass
@@ -99,7 +100,7 @@ def auto_verify(chat, uid, ref):
             save()
             add_balance(uid, int(pending["amt"]))
             if chat:
-                send(chat, f'Top-up successful: ₦{int(pending["amt"]):,}\nWallet balance: ₦{bal(uid):,}', menu_buttons())
+                send(chat, f'Top-up successful: NGN {int(pending["amt"]):,}\nWallet balance: NGN {bal(uid):,}', menu_buttons())
             return
 def start_topup(uid, amount, chat=None):
     ref = "BW" + uuid.uuid4().hex[:16]
@@ -114,7 +115,7 @@ def start_topup(uid, amount, chat=None):
     DB["pending"][ref]["url"] = url
     save()
     threading.Thread(target=auto_verify, args=(chat, uid, ref), daemon=True).start()
-    return f"{PUBLIC_URL}/pay/{ref}" if PUBLIC_URL else url
+    return {"ref": ref, "amount": amount, "email": f"{uid}@billsworld.example.com", "public_key": PAYSTACK_PUBLIC_KEY, "pay_link": f"{PUBLIC_URL}/pay/{ref}" if PUBLIC_URL else url}
 def valid_user(init_data):
     try:
         pairs = dict(parse_qsl(init_data, keep_blank_values=True))
@@ -127,7 +128,7 @@ def valid_user(init_data):
         return str(json.loads(pairs["user"])["id"])
     except Exception:
         return None
-APP_HTML = """<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><style>body{font-family:Arial;background:#07130d;color:#fff;padding:20px}h1{color:#35e07a}.card{background:#10251a;border-radius:18px;padding:18px;margin:14px 0}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;margin:8px 0}input{width:92%;padding:15px;border-radius:12px;border:0;font-size:17px}.bal{font-size:34px;font-weight:bold}</style></head><body><h1>Bills World 🌍</h1><div class=card>Wallet balance<div class=bal id=bal>₦...</div></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder='Amount e.g. 500'><button onclick=topup()>💳 Pay</button><p id=msg></p></div><div class=card><button onclick=closeApp()>📱 Buy Airtime / 🌐 Buy Data in Bot</button></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();async function load(){let r=await fetch('/api/me',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});let d=await r.json();document.getElementById('bal').innerText='₦'+Number(d.balance||0).toLocaleString()}async function topup(){let a=document.getElementById('amt').value;let r=await fetch('/api/topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData,amount:a})});let d=await r.json();if(d.pay_link){document.getElementById('msg').innerText='Opening secure payment... Wallet will credit automatically.';tg.openLink(d.pay_link)}else{document.getElementById('msg').innerText=d.error||'Failed'}}function closeApp(){tg.close()}load();setInterval(load,10000)</script></body></html>"""
+APP_HTML = """<!doctype html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:-apple-system,Arial;background:#06110b;color:#fff;padding:18px;margin:0}h1{margin:6px 0 2px;font-size:30px}.sub{color:#9fd8b4;margin-bottom:16px}.card{background:linear-gradient(135deg,#0d3b22,#082416);border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.bal{font-size:38px;font-weight:800;margin-top:6px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input{width:100%;padding:15px;border-radius:12px;border:0;font-size:17px}#msg{color:#b9f0cc}</style></head><body><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div><div class=card>Wallet balance<div class=bal id=bal>NGN ...</div></div><div class=grid><div class=tile onclick=closeApp()>Buy Airtime</div><div class=tile onclick=closeApp()>Buy Data</div><div class=tile>Electricity<br><small>Coming soon</small></div><div class=tile>Cable TV<br><small>Coming soon</small></div></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder='Amount e.g. 500'><button onclick=topup()>Pay Securely</button><p id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();async function load(){let r=await fetch('/api/me',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});let d=await r.json();document.getElementById('bal').innerText='NGN '+Number(d.balance||0).toLocaleString()}async function topup(){let a=document.getElementById('amt').value;document.getElementById('msg').innerText='Preparing payment...';let r=await fetch('/api/topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData,amount:a})});let d=await r.json();if(!d.ref){document.getElementById('msg').innerText=d.error||'Failed';return}if(d.public_key&&window.PaystackPop){let h=PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:function(){document.getElementById('msg').innerText='Payment received. Crediting wallet automatically...';setTimeout(load,12000)},onClose:function(){document.getElementById('msg').innerText='Payment window closed.'}});h.openIframe()}else{tg.openLink(d.pay_link)}}function closeApp(){tg.close()}load();setInterval(load,10000)</script></body></html>"""
 def handle_callback(cb):
     uid = str(cb["from"]["id"])
     chat = cb["message"]["chat"]["id"]
@@ -139,20 +140,20 @@ def handle_callback(cb):
         return
     if data == "balance" or data == "menu":
         state.pop(uid, None)
-        edit(chat, mid, f"Bills World\nWallet balance: ₦{bal(uid):,}\n\nChoose service:", menu_buttons())
+        edit(chat, mid, f"Bills World\nWallet balance: NGN {bal(uid):,}\n\nChoose service:", menu_buttons())
     elif data == "topup":
         state[uid] = {"step": "topup_amount"}
-        edit(chat, mid, "Enter top-up amount in Naira. Example: 500", [[{"text": "⬅ Back", "callback_data": "menu"}]])
+        edit(chat, mid, "Enter top-up amount in Naira. Example: 500", [[{"text": "Back", "callback_data": "menu"}]])
     elif data == "airtime":
         buttons = [[{"text": name, "callback_data": f"airnet:{code}"}] for code, name in NETWORKS.items()]
-        buttons.append([{"text": "⬅ Back", "callback_data": "menu"}])
+        buttons.append([{"text": "Back", "callback_data": "menu"}])
         edit(chat, mid, "Choose airtime network:", buttons)
     elif data.startswith("airnet:"):
         state[uid] = {"step": "airtime_phone", "network": data.split(":")[1]}
-        edit(chat, mid, "Enter phone number for airtime. Example: 08012345678", [[{"text": "⬅ Back", "callback_data": "airtime"}]])
+        edit(chat, mid, "Enter phone number for airtime. Example: 08012345678", [[{"text": "Back", "callback_data": "airtime"}]])
     elif data == "data":
         buttons = [[{"text": name, "callback_data": f"datanet:{code}"}] for code, name in NETWORKS.items()]
-        buttons.append([{"text": "⬅ Back", "callback_data": "menu"}])
+        buttons.append([{"text": "Back", "callback_data": "menu"}])
         edit(chat, mid, "Choose data network:", buttons)
     elif data.startswith("datanet:"):
         code = data.split(":")[1]
@@ -161,23 +162,23 @@ def handle_callback(cb):
         except Exception:
             plans = []
         if not plans:
-            edit(chat, mid, "No data plans returned from API right now. Try again in 5 minutes.", [[{"text": "⬅ Back", "callback_data": "data"}]])
+            edit(chat, mid, "No data plans returned from API right now. Try again in 5 minutes.", [[{"text": "Back", "callback_data": "data"}]])
             return
-        buttons = [[{"text": f'{p["name"][:45]} - ₦{p["price"]:,}', "callback_data": f'plan:{code}:{p["code"]}:{p["price"]}'}] for p in plans]
-        buttons.append([{"text": "⬅ Back", "callback_data": "data"}])
+        buttons = [[{"text": f'{p["name"][:45]} - NGN {p["price"]:,}', "callback_data": f'plan:{code}:{p["code"]}:{p["price"]}'}] for p in plans]
+        buttons.append([{"text": "Back", "callback_data": "data"}])
         edit(chat, mid, f"Choose {NETWORKS[code]} data plan. Prices update automatically:", buttons)
     elif data.startswith("plan:"):
         _, code, plan_code, price = data.split(":")
         fresh = [p for p in get_plans(force=True) if plan_matches(p, code) and p["code"] == plan_code]
         if not fresh:
-            edit(chat, mid, "This plan is no longer available.", [[{"text": "⬅ Back", "callback_data": "data"}]])
+            edit(chat, mid, "This plan is no longer available.", [[{"text": "Back", "callback_data": "data"}]])
             return
         p = fresh[0]
         if p["price"] != int(price):
-            edit(chat, mid, f'Price changed automatically.\n{p["name"]}\nNew price: ₦{p["price"]:,}', [[{"text": "⬅ Back", "callback_data": "data"}]])
+            edit(chat, mid, f'Price changed automatically.\n{p["name"]}\nNew price: NGN {p["price"]:,}', [[{"text": "Back", "callback_data": "data"}]])
             return
         state[uid] = {"step": "data_phone", "network": code, "plan": plan_code, "price": p["price"], "name": p["name"]}
-        edit(chat, mid, f'{p["name"]} - ₦{p["price"]:,}\nEnter phone number for data:', [[{"text": "⬅ Back", "callback_data": "data"}]])
+        edit(chat, mid, f'{p["name"]} - NGN {p["price"]:,}\nEnter phone number for data:', [[{"text": "Back", "callback_data": "data"}]])
 def handle_message(msg):
     uid = str(msg["from"]["id"])
     chat = msg["chat"]["id"]
@@ -191,12 +192,12 @@ def handle_message(msg):
             send(chat, "Wrong code.")
             return
         if "RESTORE_YUSUF_100_2026_12_30" in DB["used"]:
-            send(chat, f"Already restored. Wallet balance: ₦{bal(uid):,}")
+            send(chat, f"Already restored. Wallet balance: NGN {bal(uid):,}")
             return
         DB["used"].append("RESTORE_YUSUF_100_2026_12_30")
         save()
         add_balance(uid, 100)
-        send(chat, f"Restored ₦100. Wallet balance: ₦{bal(uid):,}")
+        send(chat, f"Restored NGN 100. Wallet balance: NGN {bal(uid):,}")
         menu(chat, uid)
         return
     if text.startswith("/start"):
@@ -206,36 +207,36 @@ def handle_message(msg):
     st = state.get(uid, {})
     if st.get("step") == "topup_amount":
         if not text.isdigit() or int(text) < 100:
-            send(chat, "Enter amount from ₦100 upward. Example: 500")
+            send(chat, "Enter amount from NGN 100 upward. Example: 500")
             return
         amount = int(text)
-        pay_link = start_topup(uid, amount, chat)
-        if not pay_link:
+        info = start_topup(uid, amount, chat)
+        if not info:
             send(chat, "Top-up link failed. Try again.")
             return
         state.pop(uid, None)
-        send(chat, f"Top up ₦{amount:,}\n\nTap Pay below to open secure payment page.\nAfter payment, wallet will credit automatically:", [[{"text": f"💳 Pay ₦{amount:,}", "url": pay_link}]])
+        send(chat, f"Top up NGN {amount:,}\n\nTap Pay below to open secure payment page.\nAfter payment, wallet will credit automatically:", [[{"text": f"Pay NGN {amount:,}", "url": info["pay_link"]}]])
     elif st.get("step") == "airtime_phone":
         if not (text.isdigit() and len(text) == 11):
             send(chat, "Enter correct 11-digit phone number.")
             return
         state[uid] = {"step": "airtime_amount", "network": st["network"], "phone": text}
-        send(chat, "Enter airtime amount. Minimum ₦50. Example: 100\nYou pay amount + 20%. Example ₦100 airtime = ₦120 from wallet.")
+        send(chat, "Enter airtime amount. Minimum NGN 50. Example: 100\nYou pay amount + 20%. Example NGN 100 airtime = NGN 120 from wallet.")
     elif st.get("step") == "airtime_amount":
         if not text.isdigit() or int(text) < 50:
-            send(chat, "Enter amount from ₦50 upward.")
+            send(chat, "Enter amount from NGN 50 upward.")
             return
         amount = int(text)
         charge = int(round(amount * 1.20))
         if bal(uid) < charge:
-            send(chat, f"Insufficient balance. Need ₦{charge:,}. Your balance is ₦{bal(uid):,}. Top up first.")
+            send(chat, f"Insufficient balance. Need NGN {charge:,}. Your balance is NGN {bal(uid):,}. Top up first.")
             menu(chat, uid)
             return
         result = ck_buy("APIAirtimeV1.asp", {"MobileNetwork": st["network"], "Amount": amount, "MobileNumber": st["phone"]})
         state.pop(uid, None)
         if delivered(result):
             deduct_balance(uid, charge)
-            send(chat, f"Delivered: {NETWORKS[st['network']]} ₦{amount:,} airtime to {st['phone']}\nCharged: ₦{charge:,}\nBalance left: ₦{bal(uid):,}")
+            send(chat, f"Delivered: {NETWORKS[st['network']]} NGN {amount:,} airtime to {st['phone']}\nCharged: NGN {charge:,}\nBalance left: NGN {bal(uid):,}")
         else:
             send(chat, "Delivery failed. Your balance was not charged.")
         menu(chat, uid)
@@ -245,7 +246,7 @@ def handle_message(msg):
             return
         price = int(st["price"])
         if bal(uid) < price:
-            send(chat, f"Insufficient balance. Price is ₦{price:,}. Your balance is ₦{bal(uid):,}.")
+            send(chat, f"Insufficient balance. Price is NGN {price:,}. Your balance is NGN {bal(uid):,}.")
             menu(chat, uid)
             return
         fresh = [p for p in get_plans(force=True) if plan_matches(p, st["network"]) and p["code"] == st["plan"]]
@@ -258,7 +259,7 @@ def handle_message(msg):
         state.pop(uid, None)
         if delivered(result):
             deduct_balance(uid, price)
-            send(chat, f"Delivered: {st['name']} to {text}\nCharged: ₦{price:,}\nBalance left: ₦{bal(uid):,}")
+            send(chat, f"Delivered: {st['name']} to {text}\nCharged: NGN {price:,}\nBalance left: NGN {bal(uid):,}")
         else:
             send(chat, "Data delivery failed. Your balance was not charged.")
         menu(chat, uid)
@@ -295,9 +296,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
         if self.path.startswith("/app"):
-            self.reply(200, APP_HTML, "text/html")
+            self.reply(200, APP_HTML, "text/html; charset=utf-8")
             return
-        self.reply(200, "Bills World bot running", "text/plain")
+        self.reply(200, "Bills World bot running", "text/plain; charset=utf-8")
     def do_POST(self):
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -312,10 +313,10 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/topup":
             amount = int(body.get("amount") or 0)
             if amount < 100:
-                self.reply(400, json.dumps({"error": "Enter amount from ₦100 upward"}))
+                self.reply(400, json.dumps({"error": "Enter amount from NGN 100 upward"}))
                 return
-            pay_link = start_topup(uid, amount)
-            self.reply(200, json.dumps({"pay_link": pay_link} if pay_link else {"error": "Top-up failed, try again"}))
+            info = start_topup(uid, amount)
+            self.reply(200, json.dumps(info if info else {"error": "Top-up failed, try again"}))
         else:
             self.reply(404, json.dumps({"error": "Not found"}))
     def log_message(self, *args):
