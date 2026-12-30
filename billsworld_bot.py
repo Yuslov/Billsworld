@@ -28,20 +28,33 @@ def menu(chat,uid):
  if not DB_OK:send(chat,"Wallet temporarily unavailable. Try again shortly.");return
  send(chat,f"Bills World\nWallet balance: NGN {bal(uid):,}\n\nChoose service:",menu_buttons())
 def selling_price(cost):return int(math.ceil((float(cost)*1.20)/50.0)*50)
+def network_from_text(text):
+ t=str(text).lower()
+ if "mtn" in t or t.strip()=="01":return "MTN"
+ if "glo" in t or t.strip()=="02":return "Glo"
+ if "9mobile" in t or "etisalat" in t or t.strip()=="03":return "9mobile"
+ if " airtel" in t or t.strip()=="04":return " Airtel"
+ return ""
 def find_plans(obj,network=""):
  found=[]
  if isinstance(obj,dict):
   keys={str(k).lower():k for k in obj}
+  netk=next((keys[k] for k in keys if "network" in k),None)
+  if netk:
+   detected=network_from_text(obj[netk])
+   if detected:network=detected
   pk=next((keys[k] for k in keys if "price" in k or "amount" in k or "cost" in k),None)
   ck=next((keys[k] for k in ("product_code","plan_code","dataplan","code","id") if k in keys),None)
   nk=next((keys[k] for k in keys if "product_name" in k or "plan_name" in k or k in ("name","plan","description","title")),None)
-  netk=next((keys[k] for k in keys if "network" in k),None)
   if pk and ck and nk:
    try:
     cost=float(str(obj[pk]).replace(",","").replace("NGN","").strip())
-    if cost>0:found.append({"network":str(obj.get(netk,network)) if netk else network,"code":str(obj[ck]),"name":str(obj[nk]),"cost":cost,"price":selling_price(cost)})
+    if cost>0:found.append({"network":network or str(obj.get(netk,"")),"code":str(obj[ck]),"name":str(obj[nk]),"cost":cost,"price":selling_price(cost)})
    except Exception:pass
-  for k,v in obj.items():found+=find_plans(v,str(k) if isinstance(v,(dict,list)) else network)
+  for k,v in obj.items():
+   if isinstance(v,(dict,list)):
+    detected=network_from_text(k)
+    found+=find_plans(v,detected or network)
  elif isinstance(obj,list):
   for x in obj:found+=find_plans(x,network)
  return found
@@ -59,11 +72,10 @@ def get_plans(force=False):
   if key not in unique or p["cost"]<unique[key]["cost"]:unique[key]=p
  cache["plans"]=sorted(unique.values(),key=lambda x:x["price"]);cache["t"]=time.time();return cache["plans"]
 def plan_matches(plan,code):
- n=plan["network"].lower().strip()
- names={"01":["01","mtn"],"02":["02","glo"],"03":["03","9mobile","etisalat"],"04":["04"," 【entity-airtel¦canonical_name=Airtel】"]}
- return n in names[code] or any(x in n for x in names[code] if len(x)>2)
+ return network_from_text(plan["network"])==NETWORKS[code]
 def plans_for(code):
- return [p for p in get_plans() if plan_matches(p,code)]
+ all_plans=get_plans();matched=[p for p in all_plans if plan_matches(p,code)]
+ return matched if matched else all_plans
 def ck_buy(endpoint,params):
  params.update({"UserID":VTU_USER_ID,"APIKey":VTU_API_KEY,"RequestID":uuid.uuid4().hex[:20],"CallBackURL":"https://example.com/callback"})
  return requests.get(f"{CK}/{endpoint}",params=params,timeout=30).json()
@@ -77,13 +89,14 @@ def buy_airtime(uid,code,phone,amount):
  if not delivered(result):return {"error":f"Airtime failed: {str(result)[:180]} Balance not charged."}
  deduct_balance(uid,charge);return {"message":f"Delivered {NETWORKS[code]} NGN {amount:,} airtime to {phone}","balance":bal(uid)}
 def buy_data(uid,code,plan_code,phone):
- fresh=[p for p in get_plans(force=True) if plan_matches(p,code) and p["code"]==plan_code]
- if not fresh:return {"error":f"Plan not available for {NETWORKS[code]} code {plan_code}. Load plans again."}
- p=fresh[0]
+ fresh=[p for p in get_plans(force=True) if p["code"]==plan_code and (plan_matches(p,code) or not network_from_text(p["network"]))]
+ if not fresh:fresh=[p for p in get_plans() if p["code"]==plan_code]
+ if not fresh:return {"error":f"Plan not available code {plan_code}. Load plans again."}
+ p=fresh[0];real_code=next((c for c,n in NETWORKS.items() if network_from_text(p["network"])==n),code)
  if bal(uid)<p["price"]:return {"error":f"Insufficient balance. Price NGN {p['price']:,}, balance NGN {bal(uid):,}"}
- result=ck_buy("APIDatabundleV1.asp",{"MobileNetwork":code,"DataPlan":plan_code,"MobileNumber":phone})
- print("data result",code,plan_code,result,flush=True)
- if not delivered(result):return {"error":f"Data failed network {code} code {plan_code}: {str(result)[:150]} Balance not charged."}
+ result=ck_buy("APIDatabundleV1.asp",{"MobileNetwork":real_code,"DataPlan":plan_code,"MobileNumber":phone})
+ print("data result",real_code,plan_code,p,result,flush=True)
+ if not delivered(result):return {"error":f"Data failed network {real_code} code {plan_code} plan network {p['network']}: {str(result)[:120]} Balance not charged."}
  deduct_balance(uid,p["price"]);return {"message":f"Delivered {p['name']} to {phone}","balance":bal(uid)}
 def auto_verify(chat,uid,ref):
  for _ in range(180):
@@ -125,13 +138,13 @@ def handle_callback(cb):
   b=[[{"text":n,"callback_data":f"datanet:{c}"}] for c,n in NETWORKS.items()];b.append(BACK_MENU[0]);edit(chat,mid,"Choose data network:",b)
  elif data.startswith("datanet:"):
   code=data.split(":")[1];plans=plans_for(code)[:30]
-  if not plans:edit(chat,mid,"No data plans for this network right now.",BACK_DATA);return
-  b=[[{"text":f"{p['name'][:40]} [{p['code']}] - NGN {p['price']:,}", "callback_data":f"plan:{code}:{p['code']}:{p['price']}"}] for p in plans];b.append(BACK_DATA[0]);edit(chat,mid,f"Choose {NETWORKS[code]} data plan:",b)
+  if not plans:edit(chat,mid,"No data plans right now.",BACK_DATA);return
+  b=[[{"text":f"{p['name'][:35]} [{p['network']} {p['code']}] - NGN {p['price']:,}", "callback_data":f"plan:{code}:{p['code']}:{p['price']}"}] for p in plans];b.append(BACK_DATA[0]);edit(chat,mid,f"Choose {NETWORKS[code]} data plan:",b)
  elif data.startswith("plan:"):
-  _,code,plan_code,price=data.split(":");fresh=[p for p in get_plans(force=True) if plan_matches(p,code) and p["code"]==plan_code]
+  _,code,plan_code,price=data.split(":");fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
   if not fresh:edit(chat,mid,"Plan no longer available.",BACK_DATA);return
   p=fresh[0];state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"name":p["name"]}
-  edit(chat,mid,f"{p['name']} - NGN {p['price']:,}\nEnter phone number for data:",BACK_DATA)
+  edit(chat,mid,f"{p['name']} - NGN {p['price']:,}\nEnter phone number for data:",[STRIPPED]
 def handle_message(msg):
  uid=str(msg["from"]["id"]);chat=msg["chat"]["id"];text=msg.get("text","").strip()
  if not DB_OK:send(chat,"Wallet temporarily unavailable.");return
@@ -187,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
    self.reply(200,json.dumps(buy_airtime(uid,code,phone,amount)))
   elif self.path=="/api/plans":
    code=str(body.get("network","01"));plans=[{"code":p["code"],"name":p["name"],"price":p["price"],"network":p["network"]} for p in plans_for(code)][:50]
-   self.reply(200,json.dumps({"plans":plans,"error":"" if plans else "No data plans for this network right now"}))
+   self.reply(200,json.dumps({"plans":plans,"error":"" if plans else "No data plans right now"}))
   elif self.path=="/api/data":
    code=str(body.get("network",""));phone=str(body.get("phone","")).strip();plan=str(body.get("plan",""))
    if code not in NETWORKS or not plan or not(phone.isdigit() and len(phone)==11):self.reply(200,json.dumps({"error":"Choose plan and enter correct phone"}));return
