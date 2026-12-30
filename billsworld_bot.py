@@ -8,7 +8,7 @@ PAYSTACK_SECRET = os.environ.get("PAYSTACK_SECRET", "")
 OWNER_RESTORE_CODE = os.environ.get("OWNER_RESTORE_CODE", "")
 TG = f"https://api.telegram.org/bot{BOT_TOKEN}"
 CK = "https://www.nellobytesystems.com"
-NETWORKS = {"01": "MTN", "02": "Glo", "03": "9mobile", "04": "Airtel"}
+NETWORKS = {"01": "MTN", "02": "Glo", "03": "9mobile", "04": "【entity-Airtel¦canonical_name=Airtel】"}
 state = {}
 cache = {"t": 0, "plans": []}
 def send(chat, text, buttons=None):
@@ -76,6 +76,24 @@ def ck_buy(endpoint, params):
 def delivered(result):
     s = str(result).upper()
     return "ORDER_COMPLETED" in s or "ORDER_RECEIVED" in s
+def auto_verify(chat, uid, ref):
+    for _ in range(180):
+        time.sleep(10)
+        if ref in DB["used"] or ref not in DB["pending"]:
+            return
+        try:
+            r = requests.get(f"https://api.paystack.co/transaction/verify/{ref}", headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"}, timeout=20).json()
+        except Exception:
+            continue
+        d = r.get("data", {})
+        pending = DB["pending"].get(ref, {})
+        if d.get("status") == "success" and int(d.get("amount", 0)) >= int(pending.get("amt", 0)) * 100:
+            DB["used"].append(ref)
+            DB["pending"].pop(ref, None)
+            save()
+            add_balance(uid, int(pending["amt"]))
+            send(chat, f'Top-up successful: ₦{int(pending["amt"]):,}\nWallet balance: ₦{bal(uid):,}', menu_buttons())
+            return
 def handle_callback(cb):
     uid = str(cb["from"]["id"])
     chat = cb["message"]["chat"]["id"]
@@ -126,30 +144,6 @@ def handle_callback(cb):
             return
         state[uid] = {"step": "data_phone", "network": code, "plan": plan_code, "price": p["price"], "name": p["name"]}
         edit(chat, mid, f'{p["name"]} - ₦{p["price"]:,}\nEnter phone number for data:', [[{"text": "⬅ Back", "callback_data": "data"}]])
-    elif data.startswith("verify:"):
-        ref = data.split(":", 1)[1]
-        if ref in DB["used"]:
-            edit(chat, mid, f"This payment was already credited.\nWallet balance: ₦{bal(uid):,}", menu_buttons())
-            return
-        pending = DB["pending"].get(ref)
-        if not pending or str(pending.get("uid")) != uid:
-            edit(chat, mid, "Top-up not found. Start top-up again.", menu_buttons())
-            return
-        r = requests.get(f"https://api.paystack.co/transaction/verify/{ref}", headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"}, timeout=20).json()
-        d = r.get("data", {})
-        if d.get("status") == "success" and int(d.get("amount", 0)) >= int(pending["amt"]) * 100:
-            DB["used"].append(ref)
-            DB["pending"].pop(ref, None)
-            save()
-            add_balance(uid, int(pending["amt"]))
-            edit(chat, mid, f'Top-up successful: ₦{int(pending["amt"]):,}\nWallet balance: ₦{bal(uid):,}', menu_buttons())
-        else:
-            btns = []
-            if pending.get("url"):
-                btns.append([{"text": f'💳 Pay ₦{int(pending["amt"]):,}', "url": pending["url"]}])
-            btns.append([{"text": "✅ I Have Paid, Verify", "callback_data": f"verify:{ref}"}])
-            btns.append([{"text": "⬅ Menu", "callback_data": "menu"}])
-            edit(chat, mid, "Payment not confirmed yet. Pay first, then tap verify again.", btns)
 def handle_message(msg):
     uid = str(msg["from"]["id"])
     chat = msg["chat"]["id"]
@@ -194,7 +188,8 @@ def handle_message(msg):
         state.pop(uid, None)
         DB["pending"][ref]["url"] = url
         save()
-        send(chat, f"Top up ₦{amount:,}\n\nTap Pay below to open secure payment page.\nAfter payment, come back and tap verify:", [[{"text": f"💳 Pay ₦{amount:,}", "url": url}], [{"text": "✅ I Have Paid, Verify", "callback_data": f"verify:{ref}"}]])
+        send(chat, f"Top up ₦{amount:,}\n\nTap Pay below to open secure payment page.\nAfter payment, wallet will credit automatically:", [[{"text": f"💳 Pay ₦{amount:,}", "web_app": {"url": url}}]])
+        threading.Thread(target=auto_verify, args=(chat, uid, ref), daemon=True).start()
     elif st.get("step") == "airtime_phone":
         if not (text.isdigit() and len(text) == 11):
             send(chat, "Enter correct 11-digit phone number.")
