@@ -1,7 +1,6 @@
 import os, math, time, uuid, threading, requests
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from wallet import DB, DB_OK, save, bal, add_balance, deduct_balance
-
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 VTU_USER_ID = os.environ.get("VTU_USER_ID", "")
 VTU_API_KEY = os.environ.get("VTU_API_KEY", "")
@@ -12,39 +11,27 @@ CK = "https://www.nellobytesystems.com"
 NETWORKS = {"01": "MTN", "02": "Glo", "03": "9mobile", "04": "Airtel"}
 state = {}
 cache = {"t": 0, "plans": []}
-
 def send(chat, text, buttons=None):
-    data = {"chat_id": chat, "text": text}
+    data = {"chat_id": chat, "text": text, "disable_web_page_preview": True}
     if buttons:
         data["reply_markup"] = {"inline_keyboard": buttons}
     requests.post(f"{TG}/sendMessage", json=data, timeout=15)
-
 def edit(chat, message_id, text, buttons=None):
-    # Edit same message so Buy button does not bring list again
-    data = {"chat_id": chat, "message_id": message_id, "text": text}
+    data = {"chat_id": chat, "message_id": message_id, "text": text, "disable_web_page_preview": True}
     if buttons:
         data["reply_markup"] = {"inline_keyboard": buttons}
     r = requests.post(f"{TG}/editMessageText", json=data, timeout=15)
     if not r.ok:
         send(chat, text, buttons)
-
 def menu_buttons():
-    return [
-        [{"text": "💰 Top Up Wallet", "callback_data": "topup"}],
-        [{"text": "📱 Buy Airtime", "callback_data": "airtime"}],
-        [{"text": "🌐 Buy Data", "callback_data": "data"}],
-        [{"text": "💳 My Balance", "callback_data": "balance"}],
-    ]
-
+    return [[{"text": "💰 Top Up Wallet", "callback_data": "topup"}], [{"text": "📱 Buy Airtime", "callback_data": "airtime"}], [{"text": "🌐 Buy Data", "callback_data": "data"}], [{"text": "💳 My Balance", "callback_data": "balance"}]]
 def menu(chat, uid):
     if not DB_OK:
         send(chat, "Wallet temporarily unavailable. Try again shortly.")
         return
     send(chat, f"Bills World\nWallet balance: ₦{bal(uid):,}\n\nChoose service:", menu_buttons())
-
 def selling_price(cost):
     return int(math.ceil((float(cost) * 1.20) / 50.0) * 50)
-
 def find_plans(obj, network=""):
     found = []
     if isinstance(obj, dict):
@@ -56,9 +43,7 @@ def find_plans(obj, network=""):
         if pk and ck and nk:
             try:
                 cost = float(str(obj[pk]).replace(",", "").replace("₦", ""))
-                found.append({"network": str(obj.get(netk, network)) if netk else network,
-                              "code": str(obj[ck]), "name": str(obj[nk]),
-                              "cost": cost, "price": selling_price(cost)})
+                found.append({"network": str(obj.get(netk, network)) if netk else network, "code": str(obj[ck]), "name": str(obj[nk]), "cost": cost, "price": selling_price(cost)})
             except Exception:
                 pass
         for k, v in obj.items():
@@ -67,7 +52,6 @@ def find_plans(obj, network=""):
         for x in obj:
             found += find_plans(x, network)
     return found
-
 def get_plans(force=False):
     if not force and time.time() - cache["t"] < 300 and cache["plans"]:
         return cache["plans"]
@@ -81,24 +65,17 @@ def get_plans(force=False):
     cache["plans"] = sorted(unique.values(), key=lambda x: x["price"])
     cache["t"] = time.time()
     return cache["plans"]
-
 def plan_matches(plan, code):
     n = plan["network"].lower()
-    names = {"01": ["01", "1", "mtn"], "02": ["02", "2", "glo"],
-             "03": ["03", "3", "9mobile", "etisalat", "t2"], "04": ["04", "4", "airtel"]}
+    names = {"01": ["01", "1", "mtn"], "02": ["02", "2", "glo"], "03": ["03", "3", "9mobile", "etisalat", "t2"], "04": ["04", "4", "airtel"]}
     return any(x == n or x in n for x in names[code])
-
 def ck_buy(endpoint, params):
-    params.update({"UserID": VTU_USER_ID, "APIKey": VTU_API_KEY,
-                   "RequestID": uuid.uuid4().hex[:20],
-                   "CallBackURL": "https://example.com/callback"})
+    params.update({"UserID": VTU_USER_ID, "APIKey": VTU_API_KEY, "RequestID": uuid.uuid4().hex[:20], "CallBackURL": "https://example.com/callback"})
     r = requests.get(f"{CK}/{endpoint}", params=params, timeout=30)
     return r.json()
-
 def delivered(result):
     s = str(result).upper()
     return "ORDER_COMPLETED" in s or "ORDER_RECEIVED" in s
-
 def handle_callback(cb):
     uid = str(cb["from"]["id"])
     chat = cb["message"]["chat"]["id"]
@@ -108,23 +85,19 @@ def handle_callback(cb):
     if not DB_OK:
         edit(chat, mid, "Wallet temporarily unavailable. Try again shortly.")
         return
-    if data == "balance":
-        edit(chat, mid, f"Bills World\nWallet balance: ₦{bal(uid):,}\n\nChoose service:", menu_buttons())
-    elif data == "menu":
+    if data == "balance" or data == "menu":
         state.pop(uid, None)
         edit(chat, mid, f"Bills World\nWallet balance: ₦{bal(uid):,}\n\nChoose service:", menu_buttons())
     elif data == "topup":
         state[uid] = {"step": "topup_amount"}
-        edit(chat, mid, "Enter top-up amount in Naira. Example: 500",
-             [[{"text": "⬅ Back", "callback_data": "menu"}]])
+        edit(chat, mid, "Enter top-up amount in Naira. Example: 500", [[{"text": "⬅ Back", "callback_data": "menu"}]])
     elif data == "airtime":
         buttons = [[{"text": name, "callback_data": f"airnet:{code}"}] for code, name in NETWORKS.items()]
         buttons.append([{"text": "⬅ Back", "callback_data": "menu"}])
         edit(chat, mid, "Choose airtime network:", buttons)
     elif data.startswith("airnet:"):
         state[uid] = {"step": "airtime_phone", "network": data.split(":")[1]}
-        edit(chat, mid, "Enter phone number for airtime. Example: 08012345678",
-             [[{"text": "⬅ Back", "callback_data": "airtime"}]])
+        edit(chat, mid, "Enter phone number for airtime. Example: 08012345678", [[{"text": "⬅ Back", "callback_data": "airtime"}]])
     elif data == "data":
         buttons = [[{"text": name, "callback_data": f"datanet:{code}"}] for code, name in NETWORKS.items()]
         buttons.append([{"text": "⬅ Back", "callback_data": "menu"}])
@@ -136,29 +109,23 @@ def handle_callback(cb):
         except Exception:
             plans = []
         if not plans:
-            edit(chat, mid, "No data plans returned from API right now. Try again in 5 minutes.",
-                 [[{"text": "⬅ Back", "callback_data": "data"}]])
+            edit(chat, mid, "No data plans returned from API right now. Try again in 5 minutes.", [[{"text": "⬅ Back", "callback_data": "data"}]])
             return
-        buttons = [[{"text": f'{p["name"][:45]} - ₦{p["price"]:,}',
-                     "callback_data": f'plan:{code}:{p["code"]}:{p["price"]}'}] for p in plans]
+        buttons = [[{"text": f'{p["name"][:45]} - ₦{p["price"]:,}', "callback_data": f'plan:{code}:{p["code"]}:{p["price"]}'}] for p in plans]
         buttons.append([{"text": "⬅ Back", "callback_data": "data"}])
         edit(chat, mid, f"Choose {NETWORKS[code]} data plan. Prices update automatically:", buttons)
     elif data.startswith("plan:"):
         _, code, plan_code, price = data.split(":")
         fresh = [p for p in get_plans(force=True) if plan_matches(p, code) and p["code"] == plan_code]
         if not fresh:
-            edit(chat, mid, "This plan is no longer available.",
-                 [[{"text": "⬅ Back", "callback_data": "data"}]])
+            edit(chat, mid, "This plan is no longer available.", [[{"text": "⬅ Back", "callback_data": "data"}]])
             return
         p = fresh[0]
         if p["price"] != int(price):
-            edit(chat, mid, f'Price changed automatically.\n{p["name"]}\nNew price: ₦{p["price"]:,}',
-                 [[{"text": "⬅ Back", "callback_data": "data"}]])
+            edit(chat, mid, f'Price changed automatically.\n{p["name"]}\nNew price: ₦{p["price"]:,}', [[{"text": "⬅ Back", "callback_data": "data"}]])
             return
-        state[uid] = {"step": "data_phone", "network": code, "plan": plan_code,
-                      "price": p["price"], "name": p["name"]}
-        edit(chat, mid, f'{p["name"]} - ₦{p["price"]:,}\nEnter phone number for data:',
-             [[{"text": "⬅ Back", "callback_data": "data"}]])
+        state[uid] = {"step": "data_phone", "network": code, "plan": plan_code, "price": p["price"], "name": p["name"]}
+        edit(chat, mid, f'{p["name"]} - ₦{p["price"]:,}\nEnter phone number for data:', [[{"text": "⬅ Back", "callback_data": "data"}]])
     elif data.startswith("verify:"):
         ref = data.split(":", 1)[1]
         if ref in DB["used"]:
@@ -168,21 +135,21 @@ def handle_callback(cb):
         if not pending or str(pending.get("uid")) != uid:
             edit(chat, mid, "Top-up not found. Start top-up again.", menu_buttons())
             return
-        r = requests.get(f"https://api.paystack.co/transaction/verify/{ref}",
-                         headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"}, timeout=20).json()
+        r = requests.get(f"https://api.paystack.co/transaction/verify/{ref}", headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"}, timeout=20).json()
         d = r.get("data", {})
         if d.get("status") == "success" and int(d.get("amount", 0)) >= int(pending["amt"]) * 100:
             DB["used"].append(ref)
             DB["pending"].pop(ref, None)
             save()
             add_balance(uid, int(pending["amt"]))
-            edit(chat, mid, f'Top-up successful: ₦{int(pending["amt"]):,}\nWallet balance: ₦{bal(uid):,}',
-                 menu_buttons())
+            edit(chat, mid, f'Top-up successful: ₦{int(pending["amt"]):,}\nWallet balance: ₦{bal(uid):,}', menu_buttons())
         else:
-            edit(chat, mid, "Payment not confirmed yet. Pay first, then tap verify again.",
-                 [[{"text": "✅ I Have Paid, Verify", "callback_data": f"verify:{ref}"}],
-                  [{"text": "⬅ Menu", "callback_data": "menu"}]])
-
+            btns = []
+            if pending.get("url"):
+                btns.append([{"text": f'💳 Pay ₦{int(pending["amt"]):,}', "url": pending["url"]}])
+            btns.append([{"text": "✅ I Have Paid, Verify", "callback_data": f"verify:{ref}"}])
+            btns.append([{"text": "⬅ Menu", "callback_data": "menu"}])
+            edit(chat, mid, "Payment not confirmed yet. Pay first, then tap verify again.", btns)
 def handle_message(msg):
     uid = str(msg["from"]["id"])
     chat = msg["chat"]["id"]
@@ -217,10 +184,7 @@ def handle_message(msg):
         ref = "BW" + uuid.uuid4().hex[:16]
         DB["pending"][ref] = {"uid": uid, "amt": amount}
         save()
-        r = requests.post("https://api.paystack.co/transaction/initialize",
-                          headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"},
-                          json={"email": f"{uid}@billsworld.example.com",
-                                "amount": amount * 100, "reference": ref}, timeout=20).json()
+        r = requests.post("https://api.paystack.co/transaction/initialize", headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"}, json={"email": f"{uid}@billsworld.example.com", "amount": amount * 100, "reference": ref}, timeout=20).json()
         url = r.get("data", {}).get("authorization_url")
         if not url:
             DB["pending"].pop(ref, None)
@@ -228,8 +192,9 @@ def handle_message(msg):
             send(chat, "Top-up link failed. Try again.")
             return
         state.pop(uid, None)
-        send(chat, f"Pay ₦{amount:,} here:\n{url}\n\nAfter payment, tap verify:",
-             [[{"text": "✅ I Have Paid, Verify", "callback_data": f"verify:{ref}"}]])
+        DB["pending"][ref]["url"] = url
+        save()
+        send(chat, f"Top up ₦{amount:,}\n\nTap Pay below to open secure payment page.\nAfter payment, come back and tap verify:", [[{"text": f"💳 Pay ₦{amount:,}", "url": url}], [{"text": "✅ I Have Paid, Verify", "callback_data": f"verify:{ref}"}]])
     elif st.get("step") == "airtime_phone":
         if not (text.isdigit() and len(text) == 11):
             send(chat, "Enter correct 11-digit phone number.")
@@ -246,8 +211,7 @@ def handle_message(msg):
             send(chat, f"Insufficient balance. Need ₦{charge:,}. Your balance is ₦{bal(uid):,}. Top up first.")
             menu(chat, uid)
             return
-        result = ck_buy("APIAirtimeV1.asp", {"MobileNetwork": st["network"],
-                                             "Amount": amount, "MobileNumber": st["phone"]})
+        result = ck_buy("APIAirtimeV1.asp", {"MobileNetwork": st["network"], "Amount": amount, "MobileNumber": st["phone"]})
         state.pop(uid, None)
         if delivered(result):
             deduct_balance(uid, charge)
@@ -270,8 +234,7 @@ def handle_message(msg):
             state.pop(uid, None)
             menu(chat, uid)
             return
-        result = ck_buy("APIDatabundleV1.asp", {"MobileNetwork": st["network"],
-                                                "DataPlan": st["plan"], "MobileNumber": text})
+        result = ck_buy("APIDatabundleV1.asp", {"MobileNetwork": st["network"], "DataPlan": st["plan"], "MobileNumber": text})
         state.pop(uid, None)
         if delivered(result):
             deduct_balance(uid, price)
@@ -281,7 +244,6 @@ def handle_message(msg):
         menu(chat, uid)
     else:
         menu(chat, uid)
-
 def poll():
     offset = 0
     while True:
@@ -296,7 +258,6 @@ def poll():
         except Exception as e:
             print("poll error", type(e).__name__, flush=True)
             time.sleep(5)
-
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -304,7 +265,6 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"Bills World bot running")
     def log_message(self, *args):
         pass
-
 if __name__ == "__main__":
     print("Bills World bot starting", flush=True)
     threading.Thread(target=poll, daemon=True).start()
