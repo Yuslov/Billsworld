@@ -1,4 +1,5 @@
-import os, math, time, uuid, threading, requests
+import os, math, time, uuid, threading, requests, json, hmac, hashlib
+from urllib.parse import parse_qsl
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from wallet import DB, DB_OK, save, bal, add_balance, deduct_balance
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -6,9 +7,10 @@ VTU_USER_ID = os.environ.get("VTU_USER_ID", "")
 VTU_API_KEY = os.environ.get("VTU_API_KEY", "")
 PAYSTACK_SECRET = os.environ.get("PAYSTACK_SECRET", "")
 OWNER_RESTORE_CODE = os.environ.get("OWNER_RESTORE_CODE", "")
+PUBLIC_URL = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
 TG = f"https://api.telegram.org/bot{BOT_TOKEN}"
 CK = "https://www.nellobytesystems.com"
-NETWORKS = {"01": "MTN", "02": "Glo", "03": "9mobile", "04": "【entity-Airtel¦canonical_name=Airtel】"}
+NETWORKS = {"01": "MTN", "02": "Glo", "03": "9mobile", "04": " 【entity-Airtel¦canonical_name=Airtel】"}
 state = {}
 cache = {"t": 0, "plans": []}
 def send(chat, text, buttons=None):
@@ -24,7 +26,11 @@ def edit(chat, message_id, text, buttons=None):
     if not r.ok:
         send(chat, text, buttons)
 def menu_buttons():
-    return [[{"text": "💰 Top Up Wallet", "callback_data": "topup"}], [{"text": "📱 Buy Airtime", "callback_data": "airtime"}], [{"text": "🌐 Buy Data", "callback_data": "data"}], [{"text": "💳 My Balance", "callback_data": "balance"}]]
+    rows = []
+    if PUBLIC_URL:
+        rows.append([{"text": "🌍 Open Bills World App", "web_app": {"url": PUBLIC_URL + "/app"}}])
+    rows += [[{"text": "💰 Top Up Wallet", "callback_data": "topup"}], [{"text": "📱 Buy Airtime", "callback_data": "airtime"}], [{"text": "🌐 Buy Data", "callback_data": "data"}], [{"text": "💳 My Balance", "callback_data": "balance"}]]
+    return rows
 def menu(chat, uid):
     if not DB_OK:
         send(chat, "Wallet temporarily unavailable. Try again shortly.")
@@ -92,8 +98,36 @@ def auto_verify(chat, uid, ref):
             DB["pending"].pop(ref, None)
             save()
             add_balance(uid, int(pending["amt"]))
-            send(chat, f'Top-up successful: ₦{int(pending["amt"]):,}\nWallet balance: ₦{bal(uid):,}', menu_buttons())
+            if chat:
+                send(chat, f'Top-up successful: ₦{int(pending["amt"]):,}\nWallet balance: ₦{bal(uid):,}', menu_buttons())
             return
+def start_topup(uid, amount, chat=None):
+    ref = "BW" + uuid.uuid4().hex[:16]
+    DB["pending"][ref] = {"uid": uid, "amt": amount}
+    save()
+    r = requests.post("https://api.paystack.co/transaction/initialize", headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"}, json={"email": f"{uid}@billsworld.example.com", "amount": amount * 100, "reference": ref}, timeout=20).json()
+    url = r.get("data", {}).get("authorization_url")
+    if not url:
+        DB["pending"].pop(ref, None)
+        save()
+        return None
+    DB["pending"][ref]["url"] = url
+    save()
+    threading.Thread(target=auto_verify, args=(chat, uid, ref), daemon=True).start()
+    return f"{PUBLIC_URL}/pay/{ref}" if PUBLIC_URL else url
+def valid_user(init_data):
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        got = pairs.pop("hash", "")
+        check = "\n".join(f"{k}={pairs[k]}" for k in sorted(pairs))
+        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+        calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(calc, got):
+            return None
+        return str(json.loads(pairs["user"])["id"])
+    except Exception:
+        return None
+APP_HTML = """<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><style>body{font-family:Arial;background:#07130d;color:#fff;padding:20px}h1{color:#35e07a}.card{background:#10251a;border-radius:18px;padding:18px;margin:14px 0}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;margin:8px 0}input{width:92%;padding:15px;border-radius:12px;border:0;font-size:17px}.bal{font-size:34px;font-weight:bold}</style></head><body><h1>Bills World 🌍</h1><div class=card>Wallet balance<div class=bal id=bal>₦...</div></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder='Amount e.g. 500'><button onclick=topup()>💳 Pay</button><p id=msg></p></div><div class=card><button onclick=closeApp()>📱 Buy Airtime / 🌐 Buy Data in Bot</button></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();async function load(){let r=await fetch('/api/me',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData})});let d=await r.json();document.getElementById('bal').innerText='₦'+Number(d.balance||0).toLocaleString()}async function topup(){let a=document.getElementById('amt').value;let r=await fetch('/api/topup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initData:tg.initData,amount:a})});let d=await r.json();if(d.pay_link){document.getElementById('msg').innerText='Opening secure payment... Wallet will credit automatically.';tg.openLink(d.pay_link)}else{document.getElementById('msg').innerText=d.error||'Failed'}}function closeApp(){tg.close()}load();setInterval(load,10000)</script></body></html>"""
 def handle_callback(cb):
     uid = str(cb["from"]["id"])
     chat = cb["message"]["chat"]["id"]
@@ -175,21 +209,12 @@ def handle_message(msg):
             send(chat, "Enter amount from ₦100 upward. Example: 500")
             return
         amount = int(text)
-        ref = "BW" + uuid.uuid4().hex[:16]
-        DB["pending"][ref] = {"uid": uid, "amt": amount}
-        save()
-        r = requests.post("https://api.paystack.co/transaction/initialize", headers={"Authorization": f"Bearer {PAYSTACK_SECRET}"}, json={"email": f"{uid}@billsworld.example.com", "amount": amount * 100, "reference": ref}, timeout=20).json()
-        url = r.get("data", {}).get("authorization_url")
-        if not url:
-            DB["pending"].pop(ref, None)
-            save()
+        pay_link = start_topup(uid, amount, chat)
+        if not pay_link:
             send(chat, "Top-up link failed. Try again.")
             return
         state.pop(uid, None)
-        DB["pending"][ref]["url"] = url
-        save()
-        send(chat, f"Top up ₦{amount:,}\n\nTap Pay below to open secure payment page.\nAfter payment, wallet will credit automatically:", [[{"text": f"💳 Pay ₦{amount:,}", "web_app": {"url": url}}]])
-        threading.Thread(target=auto_verify, args=(chat, uid, ref), daemon=True).start()
+        send(chat, f"Top up ₦{amount:,}\n\nTap Pay below to open secure payment page.\nAfter payment, wallet will credit automatically:", [[{"text": f"💳 Pay ₦{amount:,}", "url": pay_link}]])
     elif st.get("step") == "airtime_phone":
         if not (text.isdigit() and len(text) == 11):
             send(chat, "Enter correct 11-digit phone number.")
@@ -254,10 +279,45 @@ def poll():
             print("poll error", type(e).__name__, flush=True)
             time.sleep(5)
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
+    def reply(self, code, body, ctype="application/json"):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
         self.end_headers()
-        self.wfile.write(b"Bills World bot running")
+        self.wfile.write(data)
+    def do_GET(self):
+        if self.path.startswith("/pay/"):
+            ref = self.path.split("/pay/", 1)[1].strip("/")
+            url = DB["pending"].get(ref, {}).get("url")
+            if url:
+                self.send_response(302)
+                self.send_header("Location", url)
+                self.end_headers()
+                return
+        if self.path.startswith("/app"):
+            self.reply(200, APP_HTML, "text/html")
+            return
+        self.reply(200, "Bills World bot running", "text/plain")
+    def do_POST(self):
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        except Exception:
+            body = {}
+        uid = valid_user(body.get("initData", ""))
+        if not uid or not DB_OK:
+            self.reply(401, json.dumps({"error": "Open from Telegram bot"}))
+            return
+        if self.path == "/api/me":
+            self.reply(200, json.dumps({"balance": bal(uid)}))
+        elif self.path == "/api/topup":
+            amount = int(body.get("amount") or 0)
+            if amount < 100:
+                self.reply(400, json.dumps({"error": "Enter amount from ₦100 upward"}))
+                return
+            pay_link = start_topup(uid, amount)
+            self.reply(200, json.dumps({"pay_link": pay_link} if pay_link else {"error": "Top-up failed, try again"}))
+        else:
+            self.reply(404, json.dumps({"error": "Not found"}))
     def log_message(self, *args):
         pass
 if __name__ == "__main__":
