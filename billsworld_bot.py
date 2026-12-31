@@ -80,7 +80,7 @@ def handle_callback(cb):
   _,code,plan_code,price=data.split(":"); fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
   if not fresh: edit(chat,mid,"Plan no longer available.",BACK_DATA); return
   p=fresh[0]; state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"name":p["name"]}
-  edit(chat,mid,f"{p['name']} - NGN {p['price']:,}\nEnter phone number for data:",[STRIPPED]
+    edit(chat,mid,f"{p['name']} - NGN {p['price']:,}\nEnter phone number for data:",BACK_DATA)
 def handle_message(msg):
  uid=str(msg["from"]["id"]); chat=msg["chat"]["id"]; text=msg.get("text","").strip()
  if not DB_OK: send(chat,"Wallet temporarily unavailable."); return
