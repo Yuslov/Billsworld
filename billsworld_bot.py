@@ -24,12 +24,12 @@ def edit(chat,mid,text,buttons=None):
  if not r.ok: send(chat,text,buttons)
 def menu_buttons():
  rows=[]
- if PUBLIC_URL: rows.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app?v=10"}}])
+ if PUBLIC_URL: rows.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
  rows+=[[{"text":"Top Up Wallet","callback_data":"topup"}],[{"text":"Buy Airtime","callback_data":"airtime"}],[{"text":"Buy Data","callback_data":"data"}],[{"text":"My Balance","callback_data":"balance"}]]
  return rows
 def menu(chat,uid):
  if not DB_OK: send(chat,"Wallet temporarily unavailable. Try again shortly."); return
- send(chat,f"Bills World v10\nWallet balance: NGN {bal(uid):,}\n\nChoose service:",menu_buttons())
+ send(chat,f"Bills World\nWallet balance: NGN {bal(uid):,}\n\nChoose service:",menu_buttons())
 def auto_verify(chat,uid,ref):
  for _ in range(180):
   time.sleep(10)
@@ -48,7 +48,7 @@ def start_topup(uid,amount,chat=None):
  if not url: DB["pending"].pop(ref,None); save(); return None
  DB["pending"][ref]["url"]=url; save()
  threading.Thread(target=auto_verify,args=(chat,uid,ref),daemon=True).start()
- return {"ref":ref,"amount":amount,"email":f"{uid}@billsworld.example.com","public_key":PAYSTACK_PUBLIC_KEY,"pay_link":f"{PUBLIC_URL}/pay/{ref}" if PUBLIC_URL else url}
+ return {"ref":ref,"amount":amount,"balance":bal(uid),"email":f"{uid}@billsworld.example.com","public_key":PAYSTACK_PUBLIC_KEY,"pay_link":f"{PUBLIC_URL}/pay/{ref}" if PUBLIC_URL else url}
 def valid_user(init_data):
  try:
   pairs=dict(parse_qsl(init_data,keep_blank_values=True)); got=pairs.pop("hash","")
@@ -57,13 +57,13 @@ def valid_user(init_data):
   if not hmac.compare_digest(hmac.new(secret,check.encode(),hashlib.sha256).hexdigest(),got): return None
   return str(json.loads(pairs["user"])["id"])
  except Exception: return None
-APP_HTML="""<!doctype html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:-apple-system,Arial;background:#06110b;color:#fff;padding:18px;margin:0}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.bal{font-size:38px;font-weight:800}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc}.hidden{display:none}</style></head><body><h1>Bills World v10</h1><div class=sub>Airtime, Data and Wallet</div><div class=card>Wallet balance<div class=bal id=bal>NGN ...</div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile>Electricity<br><small>Coming soon</small></div><div class=tile>Cable TV<br><small>Coming soon</small></div></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>【entity-Airtel¦canonical_name=Airtel】</option></select><input id=aphone type=tel placeholder='Phone'><input id=aamt type=number placeholder='Amount'><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>【entity-Airtel¦canonical_name=Airtel】</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder='Phone'><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder='Amount'><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();function show(id){air.classList.add('hidden');dat.classList.add('hidden');document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans()}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}async function load(){let d=await api('/api/me',{});bal.innerText='NGN '+Number(d.balance||0).toLocaleString()}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value});amsg.innerText=d.message||d.error;load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">'+p.name+' ['+p.network+' '+p.code+'] - NGN '+p.price+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value});dmsg.innerText=d.message||d.error;load()}async function topup(){msg.innerText='Preparing...';let d=await api('/api/topup',{amount:amt.value});if(!d.ref){msg.innerText=d.error;return}if(d.public_key){PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Crediting automatically...';setTimeout(load,12000)}}).openIframe()}else tg.openLink(d.pay_link)}load();setInterval(load,10000)</script></body></html>"""
+APP_HTML="""<!doctype html><html><head><meta charset='utf-8'><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:-apple-system,Arial;background:#06110b;color:#fff;padding:18px;margin:0}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.bal{font-size:38px;font-weight:800}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc}.hidden{display:none}</style></head><body><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div><div class=card>Wallet balance<div class=bal id=bal>NGN ...</div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile>Electricity<br><small>Coming soon</small></div><div class=tile>Cable TV<br><small>Coming soon</small></div></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><input id=aphone type=tel placeholder='Phone'><input id=aamt type=number placeholder='Amount'><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder='Phone'><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder='Amount'><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();let currentBalance=0;function show(id){air.classList.add('hidden');dat.classList.add('hidden');document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans()}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}async function load(){let d=await api('/api/me',{});currentBalance=Number(d.balance||0);bal.innerText='NGN '+currentBalance.toLocaleString();return currentBalance}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value});amsg.innerText=d.message||d.error;load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">'+p.name+' - NGN '+p.price+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value});dmsg.innerText=d.message||d.error;load()}function watchTopup(startBalance,amount){msg.innerText='Waiting for payment confirmation...';let tries=0;let timer=setInterval(async()=>{tries++;let now=await load();if(now>=startBalance+amount){clearInterval(timer);msg.innerText='Top-up successful: NGN '+amount.toLocaleString();amt.value=''}else if(tries>=40){clearInterval(timer);msg.innerText='If you paid, balance will update automatically. Close and reopen app.'}},3000)}async function topup(){try{msg.innerText='Preparing...';let amount=Number(amt.value);let startBalance=await load();let d=await api('/api/topup',{amount:amount});if(!d.ref){msg.innerText=d.error||'Top-up failed';return}watchTopup(startBalance,amount);if(d.public_key){PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Payment received. Crediting automatically...'},onClose:()=>{if(msg.innerText=='Preparing...')msg.innerText='Payment page closed.'}}).openIframe()}else tg.openLink(d.pay_link)}catch(e){msg.innerText='Top-up failed. Try again.'}}load();setInterval(load,10000)</script></body></html>"""
 def handle_callback(cb):
  uid=str(cb["from"]["id"]); chat=cb["message"]["chat"]["id"]; mid=cb["message"]["message_id"]; data=cb["data"]
  requests.post(f"{TG}/answerCallbackQuery",json={"callback_query_id":cb["id"]},timeout=10)
  if not DB_OK: edit(chat,mid,"Wallet temporarily unavailable."); return
  if data in ("balance","menu"):
-  state.pop(uid,None); edit(chat,mid,f"Bills World v10\nWallet balance: NGN {bal(uid):,}\n\nChoose service:",menu_buttons())
+  state.pop(uid,None); edit(chat,mid,f"Bills World\nWallet balance: NGN {bal(uid):,}\n\nChoose service:",menu_buttons())
  elif data=="topup":
   state[uid]={"step":"topup_amount"}; edit(chat,mid,"Enter top-up amount. Example: 500",BACK_MENU)
  elif data=="airtime":
@@ -75,12 +75,12 @@ def handle_callback(cb):
  elif data.startswith("datanet:"):
   code=data.split(":")[1]; plans=plans_for(code)[:30]
   if not plans: edit(chat,mid,"No data plans right now.",BACK_DATA); return
-  b=[[{"text":f"{p['name'][:35]} [{p['network']} {p['code']}] - NGN {p['price']:,}", "callback_data":f"plan:{code}:{p['code']}:{p['price']}"}] for p in plans]; b.append(BACK_DATA[0]); edit(chat,mid,f"Choose {NETWORKS[code]} data plan:",b)
+  b=[[{"text":f"{p['name'][:45]} - NGN {p['price']:,}", "callback_data":f"plan:{code}:{p['code']}:{p['price']}"}] for p in plans]; b.append(BACK_DATA[0]); edit(chat,mid,f"Choose {NETWORKS[code]} data plan:",b)
  elif data.startswith("plan:"):
   _,code,plan_code,price=data.split(":"); fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
   if not fresh: edit(chat,mid,"Plan no longer available.",BACK_DATA); return
   p=fresh[0]; state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"name":p["name"]}
-  edit(chat,mid,f"{p['name']} - NGN {p['price']:,}\nEnter phone number for data:",BACK_DATA)
+  edit(chat,mid,f"{p['name']} - NGN {p['price']:,}\nEnter phone number for data:",[STRIPPED]
 def handle_message(msg):
  uid=str(msg["from"]["id"]); chat=msg["chat"]["id"]; text=msg.get("text","").strip()
  if not DB_OK: send(chat,"Wallet temporarily unavailable."); return
@@ -119,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
    ref=self.path.split("/pay/",1)[1].strip("/"); url=DB["pending"].get(ref,{}).get("url")
    if url: self.send_response(302); self.send_header("Location",url); self.end_headers(); return
   if self.path.startswith("/app"): self.reply(200,APP_HTML,"text/html; charset=utf-8"); return
-  self.reply(200,"Bills World v10 running","text/plain; charset=utf-8")
+  self.reply(200,"Bills World running","text/plain; charset=utf-8")
  def do_POST(self):
   try: body=json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
   except Exception: body={}
@@ -144,6 +144,6 @@ class Handler(BaseHTTPRequestHandler):
   else: self.reply(404,json.dumps({"error":"Not found"}))
  def log_message(self,*args): pass
 if __name__=="__main__":
- print("Bills World v10 starting",flush=True)
+ print("Bills World starting",flush=True)
  threading.Thread(target=poll,daemon=True).start()
  HTTPServer(("0.0.0.0",int(os.environ.get("PORT",10000))),Handler).serve_forever()
