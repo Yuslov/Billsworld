@@ -16,7 +16,7 @@ BACK_DATA=[[{"text":"Back","callback_data":"data"}]]
 BACK_AIR=[[{"text":"Back","callback_data":"airtime"}]]
 BANKS=[("【entity-OPay¦canonical_name=OPay】","999992"),("PalmPay","999991"),("【entity-Moniepoint¦canonical_name=Moniepoint】","50515"),("Kuda","50211"),("【entity-GTBank¦canonical_name=GTBank】","058"),("【entity-Access Bank¦canonical_name=Access Bank】","044"),("FirstBank","011"),("UBA","033"),("【entity-Zenith Bank¦canonical_name=Zenith Bank】","057"),("【entity-FCMB¦canonical_name=FCMB】","214")]
 def short_plan(p):
- n=p["name"]
+ n=p.get("name","Data")
  n=n.replace(" Weekly Plan - 7 days"," Weekly").replace(" Monthly Plan - 30 days"," Monthly")
  n=n.replace(" Weekly Bundle - 7 days"," Weekly").replace(" Daily Plan - 1 day"," Daily")
  n=n.replace("(SME Data)","SME").replace("(Direct Data)","Direct").replace("(Awoof Data)","Awoof")
@@ -95,8 +95,8 @@ def handle_callback(cb):
   parts=data.split(":");code=parts[1];plan_code=parts[2]
   fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
   if not fresh:edit(chat,mid,"Plan no longer available.",BACK_DATA);return
-  p=fresh[0];state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"name":p["name"]}
-  edit(chat,mid,"NGN {:,} - {}\nEnter phone number for data:".format(p["price"],[STRIPPED]
+  p=fresh[0];state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"]}
+  edit(chat,mid,short_plan(p)+"\nEnter phone number for data:",BACK_DATA)
 def handle_message(msg):
  uid=str(msg["from"]["id"]);chat=msg["chat"]["id"];text=msg.get("text","").strip()
  if text.startswith("/myid"):send(chat,"Your Telegram ID: "+uid);return
@@ -162,7 +162,8 @@ class Handler(BaseHTTPRequestHandler):
    if code not in NETWORKS or not(phone.isdigit() and len(phone)==11) or amount<50:self.reply(200,json.dumps({"error":"Enter network, correct phone, amount from NGN 50"}));return
    self.reply(200,json.dumps(buy_airtime(uid,code,phone,amount)))
   elif self.path=="/api/plans":
-   code=str(body.get("network","01"));plans=[{"code":p["code"],"name":p["name"],"price":p["price"],"network":p["network"]} for p in plans_for(code)][:50]
+   code=str(body.get("network","01"));plans=[]
+   for p in plans_for(code)[:50]:plans.append({"code":p["code"],"name":short_plan(p),"price":p["price"],"network":p["network"]})
    self.reply(200,json.dumps({"plans":plans,"error":"" if plans else "No data plans right now"}))
   elif self.path=="/api/data":
    code=str(body.get("network",""));phone=str(body.get("phone","")).strip();plan=str(body.get("plan",""))
