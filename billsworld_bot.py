@@ -4,11 +4,10 @@ from http.server import BaseHTTPRequestHandler,HTTPServer
 from wallet import DB,DB_OK,save,bal,add_balance
 from Airtime import buy_airtime,NETWORKS
 from data import buy_data,plans_for,get_plans
-from withdraw import withdraw_fee,get_banks,resolve_account,create_withdrawal,approve_withdrawal,reject_withdrawal,find_withdrawal
+from withdraw import withdraw_fee,get_banks,resolve_account,create_withdrawal
 BOT_TOKEN=os.environ.get("BOT_TOKEN","")
 PAYSTACK_SECRET=os.environ.get("PAYSTACK_SECRET","")
 PAYSTACK_PUBLIC_KEY=os.environ.get("PAYSTACK_PUBLIC_KEY","")
-OWNER_ID=os.environ.get("OWNER_ID","")
 PUBLIC_URL=os.environ.get("RENDER_EXTERNAL_URL","").rstrip("/")
 TG="https://api.telegram.org/bot"+BOT_TOKEN
 state={}
@@ -16,6 +15,13 @@ BACK_MENU=[[{"text":"Back","callback_data":"menu"}]]
 BACK_DATA=[[{"text":"Back","callback_data":"data"}]]
 BACK_AIR=[[{"text":"Back","callback_data":"airtime"}]]
 BANKS=[("OPay","999992"),("PalmPay","999991"),("Moniepoint","50515"),("Kuda","50211"),("GTBank","058"),("Access Bank","044"),("FirstBank","011"),("UBA","033"),("Zenith Bank","057"),("FCMB","214")]
+def short_plan(p):
+ n=p["name"]
+ n=n.replace(" Weekly Plan - 7 days"," Weekly").replace(" Monthly Plan - 30 days"," Monthly")
+ n=n.replace(" Weekly Bundle - 7 days"," Weekly").replace(" Daily Plan - 1 day"," Daily")
+ n=n.replace("(SME Data)","SME").replace("(Direct Data)","Direct").replace("(Awoof Data)","Awoof")
+ n=n.replace(" - "," ").strip()
+ return "NGN {:,} - {}".format(p["price"],n[:38])
 def send(chat,text,buttons=None):
  d={"chat_id":chat,"text":text,"disable_web_page_preview":True}
  if buttons:d["reply_markup"]={"inline_keyboard":buttons}
@@ -24,7 +30,7 @@ def edit(chat,mid,text,buttons=None):
  d={"chat_id":chat,"message_id":mid,"text":text,"disable_web_page_preview":True}
  if buttons:d["reply_markup"]={"inline_keyboard":buttons}
  r=requests.post(TG+"/editMessageText",json=d,timeout=15)
- if not r.ok:send(chat,text,buttons)
+ if not r.ok and "message to edit not found" in r.text.lower():send(chat,text,buttons)
 def menu_buttons():
  rows=[]
  if PUBLIC_URL:rows.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
@@ -33,10 +39,6 @@ def menu_buttons():
 def menu(chat,uid):
  if not DB_OK:send(chat,"Wallet temporarily unavailable. Try again shortly.");return
  send(chat,"Bills World\nWallet balance: NGN {:,}\n\nChoose service:".format(bal(uid)),menu_buttons())
-def notify_owner(w):
- if not OWNER_ID:return
- text="New withdrawal request\nID: "+w["id"]+"\nAmount: NGN {:,}\nFee: NGN {:,}\nTo: {} - {} {}".format(w["amount"],w["fee"],w["account_name"],w["bank_name"],w["account_number"])
- send(OWNER_ID,text,[[{"text":"Approve and Send","callback_data":"wdapprove:"+w["id"]}],[{"text":"Reject and Refund","callback_data":"wdreject:"+w["id"]}]])
 def auto_verify(chat,uid,ref):
  for _ in range(180):
   time.sleep(10)
@@ -64,21 +66,15 @@ def valid_user(init_data):
   if not hmac.compare_digest(hmac.new(secret,check.encode(),hashlib.sha256).hexdigest(),got):return None
   return str(json.loads(pairs["user"])["id"])
  except Exception:return None
-APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.bal{font-size:38px;font-weight:800}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc}.hidden{display:none}</style></head><body><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div><div class=card>Wallet balance<div class=bal id=bal>NGN ...</div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile onclick="show('wd')">Withdraw</div><div class=tile>Electricity<br><small>Coming soon</small></div></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class='card hidden' id=wd><h3>Withdraw to Bank</h3><select id=wbank><option>Loading banks...</option></select><input id=wacct type=tel maxlength=10 placeholder='Account number'><button onclick=resolveAcct()>Check Account Name</button><p class=msg id=wname></p><input id=wamt type=number placeholder='Amount' oninput=showFee()><p class=msg id=wfee>Fee: under 500 is NGN 20, 500 and above is NGN 50</p><button onclick=withdraw()>Withdraw Now</button><p class=msg id=wmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();let acctName='';function show(id){air.classList.add('hidden');dat.classList.add('hidden');wd.classList.add('hidden');document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans();if(id=='wd')loadBanks()}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}async function load(){let d=await api('/api/me',{});let b=Number(d.balance||0);bal.innerText='NGN '+b.toLocaleString();return b}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value});amsg.innerText=d.message||d.error;load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">'+p.name+' - NGN '+p.price+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value});dmsg.innerText=d.message||d.error;load()}async function loadBanks(){if(wbank.options.length>1)return;let d=await api('/api/banks',{});wbank.innerHTML=d.banks.map(b=>'<option value="'+b.code+'|'+b.name+'">'+b.name+'</option>').join('')}async function resolveAcct(){wname.innerText='Checking...';acctName='';let parts=wbank.value.split('|');let d=await api('/api/resolve',{bank_code:parts[0],account_number:wacct.value});acctName=d.account_name||'';wname.innerText=acctName?('Account name: '+acctName):(d.error||'Account not found')}function showFee(){let a=Number(wamt.value||0);let f=a<500?20:50;wfee.innerText=a?('Withdraw NGN '+a.toLocaleString()+' + fee NGN '+f+' = NGN '+(a+f).toLocaleString()+' from wallet'):'Fee: under 500 is NGN 20, 500 and above is NGN 50'}async function withdraw(){if(!acctName){await resolveAcct();if(!acctName)return}wmsg.innerText='Processing...';let parts=wbank.value.split('|');let d=await api('/api/withdraw',{bank_code:parts[0],bank_name:parts[1],account_number:wacct.value,account_name:acctName,amount:wamt.value});wmsg.innerText=d.message||d.error;load()}function watchTopup(start,amount){msg.innerText='Waiting for payment confirmation...';let n=0;let t=setInterval(async()=>{n++;let now=await load();if(now>=start+amount){clearInterval(t);msg.innerText='Top-up successful: NGN '+amount.toLocaleString();amt.value=''}else if(n>=40){clearInterval(t);msg.innerText='If you paid, balance will update automatically.'}},3000)}async function topup(){try{msg.innerText='Preparing...';let amount=Number(amt.value);let start=await load();let d=await api('/api/topup',{amount:amount});if(!d.ref){msg.innerText=d.error||'Top-up failed';return}watchTopup(start,amount);if(d.public_key){PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Payment received. Crediting automatically...'}}).openIframe()}else tg.openLink(d.pay_link)}catch(e){msg.innerText='Top-up failed. Try again.'}}load();setInterval(load,10000)</script></body></html>"""
+APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.bal{font-size:38px;font-weight:800}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc}.hidden{display:none}</style></head><body><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div><div class=card>Wallet balance<div class=bal id=bal>NGN ...</div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile onclick="show('wd')">Withdraw</div><div class=tile>Electricity<br><small>Coming soon</small></div></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class='card hidden' id=wd><h3>Withdraw to Bank</h3><select id=wbank><option>Loading banks...</option></select><input id=wacct type=tel maxlength=10 placeholder='Account number'><button onclick=resolveAcct()>Check Account Name</button><p class=msg id=wname></p><input id=wamt type=number placeholder='Amount' oninput=showFee()><p class=msg id=wfee>Fee: under 500 is NGN 20, 500 and above is NGN 50</p><button onclick=withdraw()>Withdraw Now</button><p class=msg id=wmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();let acctName='';function show(id){air.classList.add('hidden');dat.classList.add('hidden');wd.classList.add('hidden');document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans();if(id=='wd')loadBanks()}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}async function load(){let d=await api('/api/me',{});let b=Number(d.balance||0);bal.innerText='NGN '+b.toLocaleString();return b}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value});amsg.innerText=d.message||d.error;load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">NGN '+p.price.toLocaleString()+' - '+p.name+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value});dmsg.innerText=d.message||d.error;load()}async function loadBanks(){if(wbank.options.length>1)return;let d=await api('/api/banks',{});wbank.innerHTML=d.banks.map(b=>'<option value="'+b.code+'|'+b.name+'">'+b.name+'</option>').join('')}async function resolveAcct(){wname.innerText='Checking...';acctName='';let parts=wbank.value.split('|');let d=await api('/api/resolve',{bank_code:parts[0],account_number:wacct.value});acctName=d.account_name||'';wname.innerText=acctName?('Account name: '+acctName):(d.error||'Account not found')}function showFee(){let a=Number(wamt.value||0);let f=a<500?20:50;wfee.innerText=a?('Withdraw NGN '+a.toLocaleString()+' + fee NGN '+f+' = NGN '+(a+f).toLocaleString()+' from wallet'):'Fee: under 500 is NGN 20, 500 and above is NGN 50'}async function withdraw(){if(!acctName){await resolveAcct();if(!acctName)return}wmsg.innerText='Processing...';let parts=wbank.value.split('|');let d=await api('/api/withdraw',{bank_code:parts[0],bank_name:parts[1],account_number:wacct.value,account_name:acctName,amount:wamt.value});wmsg.innerText=d.message||d.error;load()}function watchTopup(start,amount){msg.innerText='Waiting for payment confirmation...';let n=0;let t=setInterval(async()=>{n++;let now=await load();if(now>=start+amount){clearInterval(t);msg.innerText='Top-up successful: NGN '+amount.toLocaleString();amt.value=''}else if(n>=40){clearInterval(t);msg.innerText='If you paid, balance will update automatically.'}},3000)}async function topup(){try{msg.innerText='Preparing...';let amount=Number(amt.value);let start=await load();let d=await api('/api/topup',{amount:amount});if(!d.ref){msg.innerText=d.error||'Top-up failed';return}watchTopup(start,amount);if(d.public_key){PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Payment received. Crediting automatically...'}}).openIframe()}else tg.openLink(d.pay_link)}catch(e){msg.innerText='Top-up failed. Try again.'}}load();setInterval(load,10000)</script></body></html>"""
 def handle_callback(cb):
  uid=str(cb["from"]["id"]);chat=cb["message"]["chat"]["id"];mid=cb["message"]["message_id"];data=cb["data"]
+ if data=="balance" and DB_OK:
+  requests.post(TG+"/answerCallbackQuery",json={"callback_query_id":cb["id"],"text":"Wallet balance: NGN {:,}".format(bal(uid)),"show_alert":True},timeout=10)
+  edit(chat,mid,"Bills World\nWallet balance: NGN {:,}\n\nChoose service:".format(bal(uid)),menu_buttons());return
  requests.post(TG+"/answerCallbackQuery",json={"callback_query_id":cb["id"]},timeout=10)
  if not DB_OK:edit(chat,mid,"Wallet temporarily unavailable.");return
- if data.startswith("wdapprove:") or data.startswith("wdreject:"):
-  if OWNER_ID and uid!=OWNER_ID:edit(chat,mid,"Owner only.");return
-  wid=data.split(":",1)[1]
-  r=approve_withdrawal(wid) if data.startswith("wdapprove:") else reject_withdrawal(wid)
-  edit(chat,mid,r.get("message") or r.get("error"))
-  w=find_withdrawal(wid)
-  if w and r.get("message"):
-   send(w["uid"],"Withdrawal "+w["status"]+": NGN {:,} to {} {} {}".format(w["amount"],w["account_name"],w["bank_name"],w["account_number"]))
-  return
- if data in ("balance","menu"):
+ if data=="menu":
   state.pop(uid,None);edit(chat,mid,"Bills World\nWallet balance: NGN {:,}\n\nChoose service:".format(bal(uid)),menu_buttons())
  elif data=="topup":
   state[uid]={"step":"topup_amount"};edit(chat,mid,"Enter top-up amount. Example: 500",BACK_MENU)
@@ -89,10 +85,9 @@ def handle_callback(cb):
   st=state.get(uid,{});st.update({"step":"wd_account","bank_code":code,"bank_name":name});state[uid]=st
   edit(chat,mid,"Enter 10-digit "+name+" account number:",BACK_MENU)
  elif data=="wdconfirm":
-  st=state.get(uid,{})
+  st=state.get(uid,{});edit(chat,mid,"Processing withdrawal automatically...")
   r=create_withdrawal(uid,st.get("bank_code",""),st.get("bank_name",""),st.get("account_number",""),st.get("account_name",""),st.get("amount",0))
-  state.pop(uid,None);edit(chat,mid,r.get("message") or r.get("error"),menu_buttons())
-  if r.get("id"):notify_owner(find_withdrawal(r["id"]))
+  state.pop(uid,None);edit(chat,mid,(r.get("message") or r.get("error"))+"\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons())
  elif data=="airtime":
   b=[[{"text":n,"callback_data":"airnet:"+c}] for c,n in NETWORKS.items()];b.append(BACK_MENU[0]);edit(chat,mid,"Choose airtime network:",b)
  elif data.startswith("airnet:"):
@@ -102,15 +97,14 @@ def handle_callback(cb):
  elif data.startswith("datanet:"):
   code=data.split(":")[1];plans=plans_for(code)[:30]
   if not plans:edit(chat,mid,"No data plans right now.",BACK_DATA);return
-  b=[[{"text":"{} - NGN {:,}".format(p["name"][:45],p["price"]),"callback_data":"plan:{}:{}:{}".format(code,p["code"],p["price"])}] for p in plans]
+  b=[[{"text":short_plan(p),"callback_data":"plan:{}:{}:{}".format(code,p["code"],p["price"])}] for p in plans]
   b.append(BACK_DATA[0]);edit(chat,mid,"Choose "+NETWORKS[code]+" data plan:",b)
  elif data.startswith("plan:"):
   parts=data.split(":");code=parts[1];plan_code=parts[2]
   fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
   if not fresh:edit(chat,mid,"Plan no longer available.",BACK_DATA);return
   p=fresh[0];state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"name":p["name"]}
-  txt=p["name"]+" - NGN {:,}".format(p["price"])+"\nEnter phone number for data:"
-  edit(chat,mid,txt,BACK_DATA)
+  edit(chat,mid,"NGN {:,} - {}\nEnter phone number for data:".format(p["price"],p["name"]),BACK_DATA)
 def handle_message(msg):
  uid=str(msg["from"]["id"]);chat=msg["chat"]["id"];text=msg.get("text","").strip()
  if text.startswith("/myid"):send(chat,"Your Telegram ID: "+uid);return
@@ -141,10 +135,12 @@ def handle_message(msg):
   state[uid]={"step":"airtime_amount","network":st["network"],"phone":text};send(chat,"Enter airtime amount. Minimum NGN 50.")
  elif st.get("step")=="airtime_amount":
   if not text.isdigit() or int(text)<50:send(chat,"Enter amount from NGN 50 upward.");return
-  r=buy_airtime(uid,st["network"],st["phone"],int(text));state.pop(uid,None);send(chat,r.get("message") or r.get("error"));menu(chat,uid)
+  r=buy_airtime(uid,st["network"],st["phone"],int(text));state.pop(uid,None)
+  send(chat,(r.get("message") or r.get("error"))+"\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons())
  elif st.get("step")=="data_phone":
   if not(text.isdigit() and len(text)==11):send(chat,"Enter correct 11-digit phone number.");return
-  r=buy_data(uid,st["network"],st["plan"],text);state.pop(uid,None);send(chat,r.get("message") or r.get("error"));menu(chat,uid)
+  r=buy_data(uid,st["network"],st["plan"],text);state.pop(uid,None)
+  send(chat,(r.get("message") or r.get("error"))+"\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons())
  else:menu(chat,uid)
 def poll():
  offset=0
@@ -178,7 +174,6 @@ class Handler(BaseHTTPRequestHandler):
    self.reply(200,json.dumps({"account_name":name,"error":"" if name else "Account not found"}))
   elif self.path=="/api/withdraw":
    r=create_withdrawal(uid,str(body.get("bank_code","")),str(body.get("bank_name","")),str(body.get("account_number","")),str(body.get("account_name","")),int(body.get("amount") or 0))
-   if r.get("id"):notify_owner(find_withdrawal(r["id"]))
    self.reply(200,json.dumps(r))
   elif self.path=="/api/topup":
    amount=int(body.get("amount") or 0)
