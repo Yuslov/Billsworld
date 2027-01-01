@@ -2,20 +2,31 @@ import os,time,uuid,requests,re
 from wallet import bal,add_balance,deduct_balance
 VTU_USER_ID=os.environ.get("VTU_USER_ID","")
 VTU_API_KEY=os.environ.get("VTU_API_KEY","")
+BOT_TOKEN=os.environ.get("BOT_TOKEN","")
 API="https://api.nellobytesystems.com/v1"
-NETWORKS={"01":"MTN","02":"Glo","03":"9mobile","04":"Airtel"}
+NETWORKS={"01":"MTN","02":"Glo","03":"9mobile","04":" AIRTEL"}
 def headers():
  return {"Authorization":"Bearer "+VTU_API_KEY,"X-User-ID":VTU_USER_ID,"Accept":"application/json","Content-Type":"application/json"}
+def send_to_bot(uid,text):
+ try:
+  requests.post("https://api.telegram.org/bot"+BOT_TOKEN+"/sendMessage",json={"chat_id":uid,"text":text},timeout=15)
+ except Exception:
+  pass
+def clean_pin(v):
+ s=str(v).strip().replace(" ","").replace("-","")
+ if s.isdigit() and 12<=len(s)<=20:
+  return s
+ return ""
 def find_pins(obj):
  pins=[]
  if isinstance(obj,dict):
   for k,v in obj.items():
-   key=str(k).lower()
+   key=re.sub(r"[^a-z]","",str(k).lower())
    if isinstance(v,(dict,list)):
     pins+=find_pins(v)
-   elif ("pin" in key or "epin" in key or key in ("code","recharge_code","voucher")) and v:
-    s=str(v).strip()
-    if len(re.sub(r"\D","",s))>=10 and s not in pins:
+   elif key in ("pin","epin","rechargepin","pincode","vouchercode","rechargecode"):
+    s=clean_pin(v)
+    if s and s not in pins:
      pins.append(s)
  elif isinstance(obj,list):
   for x in obj:
@@ -49,8 +60,9 @@ def order_id(obj):
    if s:
     return s
  return ""
-def poll_pins(req_id,oid):
- for _ in range(12):
+def poll_pins(req_id,oid,quantity):
+ best=[]
+ for _ in range(18):
   time.sleep(5)
   urls=[]
   if oid:
@@ -65,11 +77,13 @@ def poll_pins(req_id,oid):
    except Exception:
     continue
    pins=find_pins(data)
-   if pins:
-    return pins
+   if len(pins)>len(best):
+    best=pins
+   if len(best)>=quantity:
+    return best
    if order_status(data) in ("ORDER_FAILED","ORDER_CANCELLED","FAILED","CANCELLED"):
-    return []
- return []
+    return best
+ return best
 def generate_epin(uid,network,amount,quantity):
  amount=int(amount);quantity=int(quantity);total=amount*quantity
  if network not in NETWORKS or amount not in (100,200,500,1000) or quantity not in (1,2,5,10):
@@ -84,14 +98,20 @@ def generate_epin(uid,network,amount,quantity):
  except Exception:
   data={}
  pins=find_pins(data)
- if not pins and order_status(data) not in ("ORDER_FAILED","ORDER_CANCELLED","FAILED","CANCELLED"):
-  if data or True:
-   pins=poll_pins(req_id,order_id(data))
- if pins:
-  lines=["{} NGN {:,} Airtime PIN".format(NETWORKS[network],amount),""]
+ if len(pins)<quantity and order_status(data) not in ("ORDER_FAILED","ORDER_CANCELLED","FAILED","CANCELLED"):
+  more=poll_pins(req_id,order_id(data),quantity)
+  for p in more:
+   if p not in pins:
+    pins.append(p)
+ if len(pins)>=quantity:
+  lines=["Bills World","{} NGN {:,} Airtime PIN".format(NETWORKS[network],amount),""]
   for i,p in enumerate(pins[:quantity],1):
    lines.append("{}. {}".format(i,p))
   lines+=["","Keep PIN secret. Anybody with PIN can load it.","Charged: NGN {:,}".format(total),"Balance left: NGN {:,}".format(bal(uid))]
-  return {"message":"\n".join(lines)}
+  text="\n".join(lines)
+  send_to_bot(uid,text)
+  return {"message":text+"\n\nPIN also sent to bot chat."}
  add_balance(uid,total)
- return {"error":"Airtime PIN generation failed. Your NGN {:,} was refunded. Balance: NGN {:,}".format(total,bal(uid))}
+ text="Bills World\nAirtime PIN generation failed.\nYour NGN {:,} was refunded automatically.\nBalance: NGN {:,}".format(total,bal(uid))
+ send_to_bot(uid,text)
+ return {"error":text}
