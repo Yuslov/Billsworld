@@ -187,6 +187,38 @@ function copyExam(t){if(navigator.clipboard){navigator.clipboard.writeText(t);xm
 async function buyExam(){xbtn.disabled=true;xdetails.innerHTML='';xmsg.innerText='Processing... Do not pay again.';try{let d=await api('/api/exam/buy',{package:xpack.value,phone:xphone.value,pin:xpin.value});xmsg.innerText=d.message||d.error||'';if(d.details){xdetails.innerHTML='<div class=pinbox>'+d.details+'</div><button onclick="copyExam(\\''+d.details.replace(/'/g,'')+'\\')">Copy Exam PIN</button>'}}catch(e){xmsg.innerText='Network error. Check balance and bot chat before trying again.'}xpin.value='';xbtn.disabled=false;load()}
 """
 APP_HTML=APP_HTML.replace("load();setInterval(load,10000)",BET_JS+CABLE_JS+ELEC_JS+EXAM_JS+"if(location.hash=='#bet')show('bet');if(location.hash=='#cable')show('cable');if(location.hash=='#elec')show('elec');if(location.hash=='#exam')show('exam');load();setInterval(load,10000)")
+APP_HTML=APP_HTML.replace("</body></html>","""<style>
+@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+@keyframes shine{0%{background-position:-200px 0}100%{background-position:200px 0}}
+.tile,.banner,.prestige,.card{animation:fadeUp .55s ease both}
+.tile:nth-child(2){animation-delay:.05s}.tile:nth-child(3){animation-delay:.1s}.tile:nth-child(4){animation-delay:.15s}.tile:nth-child(5){animation-delay:.2s}.tile:nth-child(6){animation-delay:.25s}.tile:nth-child(7){animation-delay:.3s}.tile:nth-child(8){animation-delay:.35s}.tile:nth-child(9){animation-delay:.4s}.tile:nth-child(10){animation-delay:.45s}
+.tile:active,button:active{transform:scale(.97)}
+.tile small{display:block;margin-top:6px;line-height:1.35}
+.sub{transition:opacity .35s ease,transform .35s ease;min-height:22px}
+.bal{background:linear-gradient(90deg,#fff,#9fd8b4,#fff);background-size:200px 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3s linear infinite}
+.benefit.locked{cursor:pointer}
+.benefit.locked:after{content:'Tap to top up and unlock ›';display:block;margin-top:10px;color:#ffd700;font-weight:700}
+.topupmsg{color:#ffd700;font-weight:700}
+</style><script>
+const phrases=['Airtime in seconds ⚡','Cheap data, instant delivery 📶','Fund betting wallet fast 🎯','Pay bills without stress 🌍','Level up with Prestige 👑'];
+let phraseIndex=0;const subEl=document.querySelector('.sub');
+if(subEl){subEl.innerText=phrases[0];setInterval(()=>{subEl.style.opacity=0;subEl.style.transform='translateY(6px)';setTimeout(()=>{phraseIndex=(phraseIndex+1)%phrases.length;subEl.innerText=phrases[phraseIndex];subEl.style.opacity=1;subEl.style.transform='translateY(0)'},350)},2600)}
+const tileWords={'Buy Airtime':'Instant top-up, all networks','Buy Data':'Cheap plans, fast delivery','🎰 Betting':'Fund your betting wallet','💡 Electricity':'Get token instantly','📺 Cable TV':'DStv, GOtv, Startimes','🎓 Exam PINs':'WAEC PIN delivered here','Airtime PIN':'Generate code to sell or load','Transactions':'See your history','👑 Prestige':'Tap to top up and level up','🎮 Games':'Play and win, coming soon'};
+document.querySelectorAll('.tile').forEach(t=>{let name=t.innerText.split('\\n')[0].trim();if(tileWords[name]){let small=t.querySelector('small');if(!small){small=document.createElement('small');t.appendChild(small)}small.innerText=tileWords[name]}});
+const grid=document.querySelector('.grid');
+if(grid&&!document.getElementById('eventsTile')){grid.insertAdjacentHTML('beforeend','<div class=tile id=eventsTile>🎟️ Events<br><small>Tickets, coming soon</small></div><div class=tile id=flightsTile>✈️ Flights<br><small>Book trips, coming soon</small></div>')}
+const topupCard=[...document.querySelectorAll('.card')].find(c=>c.innerText.includes('Top Up Wallet'));
+if(topupCard)topupCard.id='topupcard';
+function moneyNum(text){let m=String(text).replace(/,/g,'').match(/₦(\\d+)/);return m?Number(m[1]):0}
+function goTopup(need,label){if(topupCard){topupCard.scrollIntoView({behavior:'smooth',block:'start'})}if(need>0){amt.value=need;msg.innerHTML='<span class=topupmsg>Top up ₦'+need.toLocaleString()+' more'+(label?' to reach '+label:'')+' 👑</span>'}else{msg.innerHTML='<span class=topupmsg>Top up your wallet to level up 👑</span>'}setTimeout(()=>amt.focus(),600)}
+function prestigeNeed(){return moneyNum(document.getElementById('pnext')?.innerText||'')}
+const prestigeBtn=document.querySelector('.prestige button');
+if(prestigeBtn){prestigeBtn.innerText='💰 Top Up to Level Up';prestigeBtn.onclick=e=>{e.stopPropagation();goTopup(prestigeNeed(),'your next level')}}
+const prestigeSection=document.getElementById('prestige');
+if(prestigeSection&&!document.getElementById('prestigeTopupBtn')){let b=document.createElement('button');b.id='prestigeTopupBtn';b.innerText='💰 Top Up to Level Up';b.onclick=()=>goTopup(prestigeNeed(),'your next level');prestigeSection.appendChild(b)}
+function bindLocked(){let spent=moneyNum(document.getElementById('pspent')?.innerText||'');document.querySelectorAll('.benefit.locked').forEach(card=>{if(card.dataset.bound)return;card.dataset.bound='1';card.onclick=()=>{let target=moneyNum(card.innerText);let label=(card.querySelector('b')?.innerText||'next level').replace(/[^A-Za-z ]/g,'').trim();goTopup(Math.max(target-spent,0),label)}})}
+setInterval(bindLocked,800);bindLocked();
+</script></body></html>""")
 def clean_msg(t):return str(t).replace("NGN ","₦").replace("NGN","₦")
 def ask_pin(chat,uid,purchase,summary):
  if has_pin(uid):
