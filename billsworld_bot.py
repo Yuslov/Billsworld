@@ -111,7 +111,7 @@ def edit(chat,mid,text,buttons=None):
  r=requests.post(TG+"/editMessageText",json=d,timeout=15)
  if not r.ok and "message to edit not found" in r.text.lower():send(chat,text,buttons)
 def app_url(hash_part=""):
- return PUBLIC_URL+"/app?v=6"+hash_part
+ return PUBLIC_URL+"/app?v=7"+hash_part
 def menu_buttons(shown=False):
  rows=[]
  if PUBLIC_URL:rows.append([{"text":"Open Bills World App","web_app":{"url":app_url()}}])
@@ -212,7 +212,7 @@ input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;
 <div class=tile data-open=dat>Buy Data<small>Cheap plans, fast delivery</small></div>
 <div class=tile data-open=bet>🎰 Betting<small>Fund your betting wallet</small></div>
 <div class=tile data-open=elec>💡 Electricity<small>Get token instantly</small></div>
-<div class=tile data-open=cable>📺 Cable TV<small>【entity-DSTV¦canonical_name=DSTV】, GOtv, Startimes</small></div>
+<div class=tile data-open=cable>📺 Cable TV<small>Cable subscription</small></div>
 <div class=tile data-open=exam>🎓 Exam PINs<small>WAEC PIN delivered here</small></div>
 <div class=tile data-open=pin>Airtime PIN<small>Generate code to sell or load</small></div>
 <div class=tile data-open=hist>Transactions<small>See your history</small></div>
@@ -222,8 +222,8 @@ input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;
 <div class=tile id=flightsTile>✈️ Flights<small>Book trips, coming soon</small></div>
 </div>
 <div class='card hidden' id=prestige><h3>👑 Prestige Level Benefits</h3><p class=msg>Rewards are reviewed only after you complete a level through successful trades.</p><p class=msg id=prestigeMsg></p><div id=benefits>Loading...</div><button id=prestigeTopupBtn>Top Up Wallet</button></div>
-<div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=airBtn>Buy Airtime Now</button><p class=msg id=amsg></p></div>
-<div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=dataBtn>Buy Data Now</button><p class=msg id=dmsg></p></div>
+<div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=airBtn>Buy Airtime Now</button><p class=msg id=amsg></p></div>
+<div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> Airtel</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=dataBtn>Buy Data Now</button><p class=msg id=dmsg></p></div>
 <div class='card hidden' id=bet><h3>🎰 Betting Funding</h3><p class=msg>Below ₦1,000 charge ₦20. ₦1,000 and above charge ₦50.</p><select id=bcomp><option>Loading companies...</option></select><input id=bcust placeholder='Customer ID'><button id=bverifyBtn>Verify Customer</button><p class=msg id=bname></p><input id=bamt type=number placeholder=Amount><p class=msg id=btotal></p><input id=bpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=bbtn>Fund Account</button><p class=msg id=bmsg></p></div>
 <div class='card hidden' id=cable><h3>📺 Cable TV</h3><p class=msg>Charge is ₦50. Verify Smartcard / IUC before paying.</p><select id=cprov><option>Loading...</option></select><input id=ccard type=tel placeholder='Smartcard / IUC number'><button id=cverifyBtn>Verify Customer</button><p class=msg id=cname></p><select id=cpack><option>Loading packages...</option></select><p class=msg id=ctotal></p><input id=cphone type=tel placeholder='Phone number'><input id=cpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=cbtn>Pay Cable TV</button><p class=msg id=cmsg></p></div>
 <div class='card hidden' id=elec><h3>💡 Electricity</h3><p class=msg>Charge is ₦50. Minimum amount ₦500. Verify meter before paying.</p><select id=ecomp><option>Loading companies...</option></select><select id=etype><option value=01>Prepaid</option><option value=02>Postpaid</option></select><input id=emeter type=tel placeholder='Meter number'><button id=everifyBtn>Verify Meter</button><p class=msg id=ename></p><input id=eamt type=number placeholder=Amount><p class=msg id=etotal></p><input id=ephone type=tel placeholder='Phone number'><input id=epin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=ebtn>Pay Electricity</button><div id=etoken></div><p class=msg id=emsg></p></div>
