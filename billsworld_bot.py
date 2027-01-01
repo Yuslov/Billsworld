@@ -14,6 +14,16 @@ state={}
 BACK_MENU=[[{"text":"Back","callback_data":"menu"}]]
 BACK_DATA=[[{"text":"Back","callback_data":"data"}]]
 BACK_AIR=[[{"text":"Back","callback_data":"airtime"}]]
+def pin_hash(uid,pin):return hashlib.sha256((uid+":"+pin).encode()).hexdigest()
+def has_pin(uid):return uid in DB.setdefault("pins",{})
+def check_pin(uid,pin):return has_pin(uid) and hmac.compare_digest(DB["pins"][uid],pin_hash(uid,pin))
+def set_pin(uid,pin):DB.setdefault("pins",{})[uid]=pin_hash(uid,pin);save()
+def app_pin(uid,pin):
+ pin=str(pin or "").strip()
+ if not(pin.isdigit() and len(pin)==4):return "Enter your 4-digit PIN"
+ if not has_pin(uid):set_pin(uid,pin);return None
+ if not check_pin(uid,pin):return "Wrong PIN. Purchase cancelled."
+ return None
 def short_plan(p):
  n=p.get("name","Data")
  n=n.replace(" Weekly Plan - 7 days"," Weekly").replace(" Monthly Plan - 30 days"," Monthly")
@@ -65,7 +75,19 @@ def valid_user(init_data):
   if not hmac.compare_digest(hmac.new(secret,check.encode(),hashlib.sha256).hexdigest(),got):return None
   return str(json.loads(pairs["user"])["id"])
  except Exception:return None
-APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.bal{font-size:38px;font-weight:800}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc}.hidden{display:none}</style></head><body><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div><div class=card>Wallet balance<div class=bal id=bal>NGN ...</div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile>Electricity<br><small>Coming soon</small></div><div class=tile>Cable TV<br><small>Coming soon</small></div></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> 【entity-Airtel¦canonical_name=Airtel】</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();function show(id){air.classList.add('hidden');dat.classList.add('hidden');document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans()}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}async function load(){let d=await api('/api/me',{});let b=Number(d.balance||0);bal.innerText='NGN '+b.toLocaleString();return b}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value});amsg.innerText=d.message||d.error;load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">NGN '+p.price.toLocaleString()+' - '+p.name+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value});dmsg.innerText=d.message||d.error;load()}function watchTopup(start,amount){msg.innerText='Waiting for payment confirmation...';let n=0;let t=setInterval(async()=>{n++;let now=await load();if(now>=start+amount){clearInterval(t);msg.innerText='Top-up successful: NGN '+amount.toLocaleString();amt.value=''}else if(n>=40){clearInterval(t);msg.innerText='If you paid, balance will update automatically.'}},3000)}async function topup(){try{msg.innerText='Preparing...';let amount=Number(amt.value);let start=await load();let d=await api('/api/topup',{amount:amount});if(!d.ref){msg.innerText=d.error||'Top-up failed';return}if(!d.public_key){msg.innerText='Payment not ready. Try again later.';return}watchTopup(start,amount);PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Payment received. Crediting automatically...'}}).openIframe()}catch(e){msg.innerText='Top-up failed. Try again.'}}load();setInterval(load,10000)</script></body></html>"""
+APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.bal{font-size:38px;font-weight:800}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc}.hidden{display:none}</style></head><body><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div><div class=card>Wallet balance<div class=bal id=bal>NGN ...</div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile>Electricity<br><small>Coming soon</small></div><div class=tile>Cable TV<br><small>Coming soon</small></div></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> Airtel</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();function show(id){air.classList.add('hidden');dat.classList.add('hidden');document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans()}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}async function load(){let d=await api('/api/me',{});let b=Number(d.balance||0);bal.innerText='NGN '+b.toLocaleString();return b}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value,pin:apin.value});amsg.innerText=d.message||d.error;apin.value='';load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">NGN '+p.price.toLocaleString()+' - '+p.name+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value,pin:dpin.value});dmsg.innerText=d.message||d.error;dpin.value='';load()}function watchTopup(start,amount){msg.innerText='Waiting for payment confirmation...';let n=0;let t=setInterval(async()=>{n++;let now=await load();if(now>=start+amount){clearInterval(t);msg.innerText='Top-up successful: NGN '+amount.toLocaleString();amt.value=''}else if(n>=40){clearInterval(t);msg.innerText='If you paid, balance will update automatically.'}},3000)}async function topup(){try{msg.innerText='Preparing...';let amount=Number(amt.value);let start=await load();let d=await api('/api/topup',{amount:amount});if(!d.ref){msg.innerText=d.error||'Top-up failed';return}if(!d.public_key){msg.innerText='Payment not ready. Try again later.';return}watchTopup(start,amount);PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Payment received. Crediting automatically...'}}).openIframe()}catch(e){msg.innerText='Top-up failed. Try again.'}}load();setInterval(load,10000)</script></body></html>"""
+def ask_pin(chat,uid,purchase,summary):
+ if has_pin(uid):
+  state[uid]={"step":"pin_check","purchase":purchase}
+  send(chat,summary+"\n\nEnter your 4-digit PIN to confirm purchase:")
+ else:
+  state[uid]={"step":"pin_create","purchase":purchase}
+  send(chat,summary+"\n\nCreate your 4-digit Bills World PIN:")
+def finish_purchase(chat,uid,p):
+ if p["type"]=="airtime":r=buy_airtime(uid,p["network"],p["phone"],p["amount"])
+ else:r=buy_data(uid,p["network"],p["plan"],p["phone"])
+ state.pop(uid,None)
+ send(chat,(r.get("message") or r.get("error"))+"\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons())
 def handle_callback(cb):
  uid=str(cb["from"]["id"]);chat=cb["message"]["chat"]["id"];mid=cb["message"]["message_id"];data=cb["data"]
  if data=="balance" and DB_OK:
@@ -76,11 +98,9 @@ def handle_callback(cb):
  if data=="menu":
   state.pop(uid,None);edit(chat,mid,"Bills World\nWallet balance: NGN {:,}\n\nChoose service:".format(bal(uid)),menu_buttons())
  elif data=="topup":
-  state.pop(uid,None)
-  b=[]
+  state.pop(uid,None);b=[]
   if PUBLIC_URL:b.append([{"text":"Open Bills World App to Top Up","web_app":{"url":PUBLIC_URL+"/app"}}])
-  b.append(BACK_MENU[0])
-  edit(chat,mid,"Top up inside Bills World App.\n\nTap below, enter amount, tap Pay Securely. Wallet credits automatically.",b)
+  b.append(BACK_MENU[0]);edit(chat,mid,"Top up inside Bills World App.\n\nTap below, enter amount, tap Pay Securely. Wallet credits automatically.",b)
  elif data in ("withdraw","wdconfirm") or data.startswith("wdbank:"):
   state.pop(uid,None);edit(chat,mid,"Withdraw to bank is coming soon.\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons())
  elif data=="airtime":
@@ -98,7 +118,7 @@ def handle_callback(cb):
   parts=data.split(":");code=parts[1];plan_code=parts[2]
   fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
   if not fresh:edit(chat,mid,"Plan no longer available.",BACK_DATA);return
-  p=fresh[0];state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"]}
+  p=fresh[0];state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"summary":short_plan(p)}
   send(chat,short_plan(p)+chr(10)+"Enter phone number for data:")
 def handle_message(msg):
  uid=str(msg["from"]["id"]);chat=msg["chat"]["id"];text=msg.get("text","").strip()
@@ -106,19 +126,28 @@ def handle_message(msg):
  if not DB_OK:send(chat,"Wallet temporarily unavailable.");return
  if text.startswith("/start"):state.pop(uid,None);menu(chat,uid);return
  st=state.get(uid,{})
- if st.get("step") in ("topup_amount","wd_amount","wd_bank","wd_account","wd_confirm"):
+ if st.get("step")=="pin_create":
+  if not(text.isdigit() and len(text)==4):send(chat,"PIN must be 4 numbers. Try again:");return
+  state[uid]={"step":"pin_confirm","purchase":st["purchase"],"new_pin":text};send(chat,"Enter PIN again to confirm:")
+ elif st.get("step")=="pin_confirm":
+  if text!=st["new_pin"]:state.pop(uid,None);send(chat,"PIN did not match. Purchase cancelled.\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons());return
+  set_pin(uid,text);send(chat,"PIN created successfully.");finish_purchase(chat,uid,st["purchase"])
+ elif st.get("step")=="pin_check":
+  if not check_pin(uid,text):state.pop(uid,None);send(chat,"Wrong PIN. Purchase cancelled.\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons());return
+  finish_purchase(chat,uid,st["purchase"])
+ elif st.get("step") in ("topup_amount","wd_amount","wd_bank","wd_account","wd_confirm"):
   state.pop(uid,None);menu(chat,uid)
  elif st.get("step")=="airtime_phone":
   if not(text.isdigit() and len(text)==11):send(chat,"Enter correct 11-digit phone number.");return
   state[uid]={"step":"airtime_amount","network":st["network"],"phone":text};send(chat,"Enter airtime amount. Minimum NGN 50.")
  elif st.get("step")=="airtime_amount":
   if not text.isdigit() or int(text)<50:send(chat,"Enter amount from NGN 50 upward.");return
-  r=buy_airtime(uid,st["network"],st["phone"],int(text));state.pop(uid,None)
-  send(chat,(r.get("message") or r.get("error"))+"\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons())
+  p={"type":"airtime","network":st["network"],"phone":st["phone"],"amount":int(text)}
+  ask_pin(chat,uid,p,"Airtime: {} NGN {:,} to {}".format(NETWORKS[st["network"]],int(text),st["phone"]))
  elif st.get("step")=="data_phone":
   if not(text.isdigit() and len(text)==11):send(chat,"Enter correct 11-digit phone number.");return
-  r=buy_data(uid,st["network"],st["plan"],text);state.pop(uid,None)
-  send(chat,(r.get("message") or r.get("error"))+"\n\nWallet balance: NGN {:,}\nChoose service:".format(bal(uid)),menu_buttons())
+  p={"type":"data","network":st["network"],"plan":st["plan"],"phone":text}
+  ask_pin(chat,uid,p,"Data: {} to {}".format(st.get("summary",""),text))
  else:menu(chat,uid)
 def poll():
  offset=0
@@ -155,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
   elif self.path=="/api/airtime":
    code=str(body.get("network",""));phone=str(body.get("phone","")).strip();amount=int(body.get("amount") or 0)
    if code not in NETWORKS or not(phone.isdigit() and len(phone)==11) or amount<50:self.reply(200,json.dumps({"error":"Enter network, correct phone, amount from NGN 50"}));return
+   err=app_pin(uid,body.get("pin"))
+   if err:self.reply(200,json.dumps({"error":err}));return
    self.reply(200,json.dumps(buy_airtime(uid,code,phone,amount)))
   elif self.path=="/api/plans":
    code=str(body.get("network","01"));plans=[]
@@ -163,6 +194,8 @@ class Handler(BaseHTTPRequestHandler):
   elif self.path=="/api/data":
    code=str(body.get("network",""));phone=str(body.get("phone","")).strip();plan=str(body.get("plan",""))
    if code not in NETWORKS or not plan or not(phone.isdigit() and len(phone)==11):self.reply(200,json.dumps({"error":"Choose plan and enter correct phone"}));return
+   err=app_pin(uid,body.get("pin"))
+   if err:self.reply(200,json.dumps({"error":err}));return
    self.reply(200,json.dumps(buy_data(uid,code,plan,phone)))
   else:self.reply(404,json.dumps({"error":"Not found"}))
  def log_message(self,*args):pass
