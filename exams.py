@@ -1,10 +1,13 @@
-import os,time,uuid,requests
+import os,uuid,requests
 
 CK="https://www.nellobytesystems.com"
 USER_ID=(os.environ.get("VTU_USER_ID") or os.environ.get("CLUBKONNECT_USER_ID") or os.environ.get("NELLOBYTE_USER_ID") or os.environ.get("CK_USER_ID") or "")
 API_KEY=(os.environ.get("VTU_API_KEY") or os.environ.get("CLUBKONNECT_API_KEY") or os.environ.get("NELLOBYTE_API_KEY") or os.environ.get("CK_API_KEY") or "")
 CHARGE=200
-_cache={"t":0,"packages":[]}
+
+FALLBACK=[
+ {"code":"waecdirect","name":"WAEC Result Checker PIN","price":5000},
+]
 
 def exam_charge(price=0):
  return CHARGE
@@ -12,71 +15,62 @@ def exam_charge(price=0):
 def exam_total(price):
  return int(price)+CHARGE
 
-def _price(value):
+def _price(v):
  try:
-  return int(float(str(value).replace(",","").replace("₦","").strip()))
+  return int(float(str(v).replace(",","").replace("₦","").strip()))
  except Exception:
   return 0
 
-def _find(obj,parent_key=""):
- found=[]
+def _find(obj,parent=""):
+ out=[]
  if isinstance(obj,dict):
   low={str(k).lower():k for k in obj}
   def get(names):
    for n in names:
     if n in low:
      return obj[low[n]]
-   return None
   price=_price(get(["price","amount","cost","selling_price","sellingprice","amountcharged"]))
   code=get(["examtype","exam_type","product_code","productcode","package_code","code","id","type"])
   name=get(["product_name","productname","package_name","name","description","title","ordertype"])
-  if price>0 and (code or parent_key):
-   code=str(code or parent_key).strip()
-   name=str(name or code).strip()
-   if code and code.lower() not in ("price","amount","cost"):
-    found.append({"code":code,"name":name,"price":price})
+  if price>0 and (code or parent):
+   code=str(code or parent).strip()
+   if code.lower() not in ("price","amount","cost"):
+    out.append({"code":code,"name":str(name or code).strip(),"price":price})
   for k,v in obj.items():
-   found+=_find(v,str(k))
+   out+=_find(v,str(k))
  elif isinstance(obj,list):
-  for item in obj:
-   found+=_find(item,parent_key)
- return found
+  for i in obj:
+   out+=_find(i,parent)
+ return out
 
 def get_exam_packages(force=False):
- if not force and _cache["packages"] and time.time()-_cache["t"]<300:
-  return _cache["packages"]
- if not USER_ID:
-  print("exams: VTU_USER_ID missing",flush=True)
-  return []
- urls=[
-  ("APIWAECPackagesV2.asp",{"UserID":USER_ID}),
-  ("APIWAECPackagesV2.asp",{"UserID":USER_ID,"APIKey":API_KEY}),
-  ("APIWAECPackagesV1.asp",{"UserID":USER_ID}),
- ]
- for endpoint,params in urls:
-  try:
-   r=requests.get(CK+"/"+endpoint,params=params,timeout=25)
-   print("exams packages",endpoint,r.status_code,r.text[:300],flush=True)
-   data=r.json()
-   packages=_find(data)
-   unique={}
-   for p in packages:
-    unique[p["code"].lower()]=p
-   packages=sorted(unique.values(),key=lambda x:x["price"])
-   if packages:
-    _cache["packages"]=packages
-    _cache["t"]=time.time()
-    return packages
-  except Exception as e:
-   print("exams packages error",endpoint,type(e).__name__,flush=True)
- return []
+ if USER_ID:
+  tries=[
+   ("APIWAECPackagesV2.asp",{"UserID":USER_ID}),
+   ("APIWAECPackagesV2",{"UserID":USER_ID}),
+   ("APIWAECPackagesV2.asp",{"UserID":USER_ID,"APIKey":API_KEY}),
+   ("APIWAECPackages.asp",{"UserID":USER_ID}),
+  ]
+  for endpoint,params in tries:
+   try:
+    r=requests.get(CK+"/"+endpoint,params=params,timeout=20)
+    print("exams packages",endpoint,r.status_code,r.text[:200],flush=True)
+    if r.status_code!=200:
+     continue
+    packages=_find(r.json())
+    unique={}
+    for p in packages:
+     unique[p["code"].lower()]=p
+    if unique:
+     return sorted(unique.values(),key=lambda x:x["price"])
+   except Exception as e:
+    print("exams packages error",endpoint,type(e).__name__,flush=True)
+ print("exams using fallback WAEC package",flush=True)
+ return FALLBACK
 
 def find_exam_package(code):
  code=str(code or "").strip().lower()
  for p in get_exam_packages():
-  if p["code"].lower()==code:
-   return p
- for p in get_exam_packages(force=True):
   if p["code"].lower()==code:
    return p
  return None
@@ -103,6 +97,6 @@ def buy_exam_pin(package_code,phone):
  details=str(result.get("carddetails") or result.get("card_details") or result.get("details") or result.get("pin") or "").strip()
  if "ORDER_COMPLETED" in status:
   return "completed",details,result
- if status in ("ORDER_RECEIVED","ORDER_PENDING","ORDER_PROCESSING","ORDER_ONHOLD") or "RECEIVED" in status or "PENDING" in status or "PROCESSING" in status:
+ if any(x in status for x in ("RECEIVED","PENDING","PROCESSING","ONHOLD")):
   return "pending",details,result
  return "failed",details,result
