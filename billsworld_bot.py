@@ -4,269 +4,328 @@ from http.server import BaseHTTPRequestHandler,HTTPServer
 from wallet import DB,DB_OK,save,bal,add_balance,add_history,get_history
 from Airtime import buy_airtime,NETWORKS
 from data import buy_data,plans_for,get_plans
+from withdraw import withdraw_fee,get_banks,resolve_account,create_withdrawal
 from recharge import generate_epin
 from prestige import prestige
-from betting import get_betting_providers,verify_betting_customer,fund_betting_account,betting_charge,betting_total
-try:
- from wallet import deduct_balance
-except Exception:
- def deduct_balance(u,a):add_balance(u,-int(a))
-BOT=os.environ.get("BOT_TOKEN","");PS=os.environ.get("PAYSTACK_SECRET","");PK=os.environ.get("PAYSTACK_PUBLIC_KEY","")
-URL=os.environ.get("RENDER_EXTERNAL_URL","").rstrip("/");TG="https://api.telegram.org/bot"+BOT;state={}
-BACK=[[{"text":"Back","callback_data":"menu"}]];BACKS=[[{"text":"Back to Settings","callback_data":"settings"}]]
-HELP="Bills World Help\n\nTop up in the app. Buy airtime, data, Airtime PIN or fund betting with your 4-digit PIN.\nBetting charge: below ₦1,000 is ₦50, ₦1,000 and above is ₦100.\nBalance is hidden for security. Prestige rises from completed trades only.\nReset PIN in Settings with the 6-digit code sent to Telegram.\nCheck phone and Customer ID well before PIN."
-def spend(u):return sum(int(r.get("amount",0) or 0) for r in get_history(u) if r.get("kind") in ("Buy Airtime","Buy Data","Airtime PIN","Betting"))
-def mypres(u):return prestige(spend(u))
-def dprice(c):
- for p in get_plans():
-  if str(p.get("code"))==str(c):return int(p.get("price",0) or 0)
+BOT_TOKEN=os.environ.get("BOT_TOKEN","")
+PAYSTACK_SECRET=os.environ.get("PAYSTACK_SECRET","")
+PAYSTACK_PUBLIC_KEY=os.environ.get("PAYSTACK_PUBLIC_KEY","")
+PUBLIC_URL=os.environ.get("RENDER_EXTERNAL_URL","").rstrip("/")
+TG="https://api.telegram.org/bot"+BOT_TOKEN
+state={}
+BACK_MENU=[[{"text":"Back","callback_data":"menu"}]]
+BACK_SETTINGS=[[{"text":"Back to Settings","callback_data":"settings"}]]
+BACK_DATA=[[{"text":"Back","callback_data":"data"}]]
+BACK_AIR=[[{"text":"Back","callback_data":"airtime"}]]
+HELP_TEXT="""Bills World Help
+
+How to use:
+1. Top Up Wallet: Tap Top Up Wallet, open Bills World App, enter amount, tap Pay Securely. Wallet credits automatically.
+2. Buy Airtime: Tap Buy Airtime, choose network, enter phone and amount, enter your 4-digit PIN.
+3. Buy Data: Tap Buy Data, choose network and plan, enter phone, enter your 4-digit PIN.
+4. Airtime PIN: Open Bills World App, tap Airtime PIN, choose network, amount and quantity, enter PIN. Use Copy PIN button or PIN sent to bot chat. Keep generated PIN secret.
+5. My Balance: Balance is hidden for security. Tap Show Balance or My Balance to see it.
+6. Transactions: Tap Transactions to see your history.
+7. Prestige: Your level rises from completed trades only. Rewards are reviewed only after you complete a level.
+8. PIN: First purchase, you create 4-digit PIN. Keep it secret.
+9. Reset PIN: Tap Settings, tap Reset PIN, bot sends 6-digit code to your Telegram, enter code, then new PIN twice.
+10. Withdraw to bank: Coming soon.
+
+Check phone number well before you enter PIN."""
+def completed_spend(uid):
+ total=0
+ for r in get_history(uid):
+  if r.get("kind") in ("Buy Airtime","Buy Data","Airtime PIN"):
+   total+=int(r.get("amount",0) or 0)
+ return total
+def my_prestige(uid):return prestige(completed_spend(uid))
+def data_price(plan_code):
+ try:
+  for p in get_plans():
+   if str(p.get("code"))==str(plan_code):return int(p.get("price",0) or 0)
+ except Exception:pass
  return 0
-def phash(u,p):return hashlib.sha256((u+":"+p).encode()).hexdigest()
-def haspin(u):return u in DB.setdefault("pins",{})
-def checkpin(u,p):return haspin(u) and hmac.compare_digest(DB["pins"][u],phash(u,p))
-def setpin(u,p):DB.setdefault("pins",{})[u]=phash(u,p);save()
-def apppin(u,p):
- p=str(p or "").strip()
- if not(p.isdigit() and len(p)==4):return "Enter your 4-digit PIN"
- if not haspin(u):setpin(u,p);return None
- return None if checkpin(u,p) else "Wrong PIN. Cancelled."
-def sendcode(u):
- c="{:06d}".format(random.randint(0,999999));DB.setdefault("reset_codes",{})[u]={"h":phash(u,c),"e":int(time.time())+300};save()
- send(u,"Bills World Reset PIN code: "+c+"\nExpires in 5 minutes. Do not share it.")
-def checkcode(u,c):
- x=DB.setdefault("reset_codes",{}).get(u,{})
- return bool(x and x.get("e",0)>=time.time() and hmac.compare_digest(x.get("h",""),phash(u,str(c).strip())))
-def short(p):return "₦{:,} - {}".format(p["price"],p.get("name","Data").replace(" - "," ")[:38])
-def send(c,t,b=None):
- d={"chat_id":c,"text":t,"disable_web_page_preview":True}
- if b:d["reply_markup"]={"inline_keyboard":b}
- requests.post(TG+"/sendMessage",json=d,timeout=15)
-def edit(c,m,t,b=None):
- d={"chat_id":c,"message_id":m,"text":t,"disable_web_page_preview":True}
- if b:d["reply_markup"]={"inline_keyboard":b}
- r=requests.post(TG+"/editMessageText",json=d,timeout=15)
- if not r.ok:send(c,t,b)
-def buttons(shown=False):
- r=[]
- if URL:r.append([{"text":"Open Bills World App","web_app":{"url":URL+"/app"}}])
- r.append([{"text":"🙈 Hide Balance" if shown else "👁 Show Balance","callback_data":"hidebal" if shown else "showbal"}])
- r+=[[{"text":x,"callback_data":y}] for x,y in [("Top Up Wallet","topup"),("Buy Airtime","airtime"),("Buy Data","data"),("Airtime PIN","airtimepin"),("🎰 Betting","betting"),("👑 Prestige","prestige"),("Transactions","history")]]
- r.append([{"text":"My Balance","callback_data":"balance"},{"text":"Settings","callback_data":"settings"}]);return r
-def mtext(u,shown=False):
- p=mypres(u);return "Bills World\nWallet balance: "+("₦{:,}".format(bal(u)) if shown else "₦****")+"\n{} Prestige: {}\n\nChoose service:".format(p["icon"],p["level"])
-def menu(c,u):send(c,mtext(u),buttons()) if DB_OK else send(c,"Wallet unavailable. Try again shortly.")
-def histtext(u):
- rows=get_history(u)
+def pin_hash(uid,pin):return hashlib.sha256((uid+":"+pin).encode()).hexdigest()
+def has_pin(uid):return uid in DB.setdefault("pins",{})
+def check_pin(uid,pin):return has_pin(uid) and hmac.compare_digest(DB["pins"][uid],pin_hash(uid,pin))
+def set_pin(uid,pin):DB.setdefault("pins",{})[uid]=pin_hash(uid,pin);save()
+def send_reset_code(uid):
+ code="{:06d}".format(random.randint(0,999999))
+ DB.setdefault("reset_codes",{})[uid]={"hash":pin_hash(uid,code),"exp":int(time.time())+300};save()
+ send(uid,"Bills World Reset PIN code: "+code+"\n\nCode expires in 5 minutes. Do not share it with anybody.")
+def check_reset_code(uid,code):
+ item=DB.setdefault("reset_codes",{}).get(uid,{})
+ return bool(item and int(item.get("exp",0))>=int(time.time()) and hmac.compare_digest(item.get("hash",""),pin_hash(uid,str(code).strip())))
+def clear_reset_code(uid):DB.setdefault("reset_codes",{}).pop(uid,None);save()
+def app_pin(uid,pin):
+ pin=str(pin or "").strip()
+ if not(pin.isdigit() and len(pin)==4):return "Enter your 4-digit PIN"
+ if not has_pin(uid):set_pin(uid,pin);return None
+ if not check_pin(uid,pin):return "Wrong PIN. Purchase cancelled."
+ return None
+def short_plan(p):
+ n=p.get("name","Data")
+ n=n.replace(" Weekly Plan - 7 days"," Weekly").replace(" Monthly Plan - 30 days"," Monthly")
+ n=n.replace(" Weekly Bundle - 7 days"," Weekly").replace(" Daily Plan - 1 day"," Daily")
+ n=n.replace("(SME Data)","SME").replace("(Direct Data)","Direct").replace("(Awoof Data)","Awoof")
+ n=n.replace(" - "," ").strip()
+ return "₦{:,} - {}".format(p["price"],n[:38])
+def history_text(uid):
+ rows=get_history(uid)
  if not rows:return "Transactions\n\nNo transaction yet."
- return "Transactions\n\n"+"\n\n".join("{}: {}\nAmount: ₦{:,}".format(r.get("kind",""),r.get("detail",""),int(r.get("amount",0))) for r in rows[:10])
-def prestext(u):
- p=mypres(u);s="👑 Bills World Prestige\n\nYou are a {} Member\nCompleted trades: ₦{:,}\n".format(p["level"],p["spent"])
- s+=("Spend ₦{:,} more to reach {}".format(p["remaining"],p["next_level"]) if p["next_level"] else "Highest level 👑")
- return s+"\n\nBenefits:\n"+"\n".join("• "+b for b in p["benefits"])
-def verify_topup(c,u,ref):
+ lines=["Transactions",""]
+ for r in rows[:10]:
+  when=time.strftime("%d %b %Y %H:%M",time.gmtime(int(r.get("time",0))+3600))
+  lines.append(when)
+  lines.append("{}: {}".format(r.get("kind",""),r.get("detail","")))
+  lines.append("Amount: ₦{:,} | Balance: ₦****".format(int(r.get("amount",0))))
+  lines.append("")
+ return "\n".join(lines).strip()
+def prestige_text(uid):
+ p=my_prestige(uid)
+ lines=["👑 Bills World Prestige","","You are a {} Member".format(p["level"]),"Completed trades: ₦{:,}".format(p["spent"])]
+ if p["next_level"]:lines.append("Spend ₦{:,} more to reach {}".format(p["remaining"],p["next_level"]))
+ else:lines.append("You reached the highest level 👑")
+ lines+=["","Your benefits:"]+["• "+b for b in p["benefits"]]
+ lines+=["","Rewards are reviewed only after a level is completed through successful trades."]
+ return "\n".join(lines)
+def send(chat,text,buttons=None):
+ d={"chat_id":chat,"text":text,"disable_web_page_preview":True}
+ if buttons:d["reply_markup"]={"inline_keyboard":buttons}
+ requests.post(TG+"/sendMessage",json=d,timeout=15)
+def edit(chat,mid,text,buttons=None):
+ d={"chat_id":chat,"message_id":mid,"text":text,"disable_web_page_preview":True}
+ if buttons:d["reply_markup"]={"inline_keyboard":buttons}
+ r=requests.post(TG+"/editMessageText",json=d,timeout=15)
+ if not r.ok and "message to edit not found" in r.text.lower():send(chat,text,buttons)
+def menu_buttons(shown=False):
+ rows=[]
+ if PUBLIC_URL:rows.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
+ rows.append([{"text":"🙈 Hide Balance" if shown else "👁 Show Balance","callback_data":"hidebal" if shown else "showbal"}])
+ rows+=[[{"text":"Top Up Wallet","callback_data":"topup"}],[{"text":"Buy Airtime","callback_data":"airtime"}],[{"text":"Buy Data","callback_data":"data"}],[{"text":"Airtime PIN","callback_data":"airtimepin"}],[{"text":"👑 Prestige","callback_data":"prestige"}],[{"text":"Transactions","callback_data":"history"}],[{"text":"My Balance","callback_data":"balance"},{"text":"Settings","callback_data":"settings"}]]
+ return rows
+def menu_text(uid,shown=False):
+ b="₦{:,}".format(bal(uid)) if shown else "₦****"
+ p=my_prestige(uid)
+ return "Bills World\nWallet balance: "+b+"\n{} Prestige: {}\n\nChoose service:".format(p["icon"],p["level"])
+def settings_buttons():
+ return [[{"text":"Help","callback_data":"help"}],[{"text":"Reset PIN","callback_data":"resetpin"}],[{"text":"Back","callback_data":"menu"}]]
+def menu(chat,uid):
+ if not DB_OK:send(chat,"Wallet temporarily unavailable. Try again shortly.");return
+ send(chat,menu_text(uid),menu_buttons())
+def auto_verify(chat,uid,ref):
  for _ in range(180):
   time.sleep(10)
   if ref in DB["used"] or ref not in DB["pending"]:return
-  try:d=requests.get("https://api.paystack.co/transaction/verify/"+ref,headers={"Authorization":"Bearer "+PS},timeout=20).json().get("data",{})
+  try:r=requests.get("https://api.paystack.co/transaction/verify/"+ref,headers={"Authorization":"Bearer "+PAYSTACK_SECRET},timeout=20).json()
   except Exception:continue
-  p=DB["pending"].get(ref,{})
-  if d.get("status")=="success" and int(d.get("amount",0))>=int(p.get("amt",0))*100:
-   DB["used"].append(ref);DB["pending"].pop(ref,None);save();add_balance(u,int(p["amt"]));add_history(u,"Top Up","Wallet top-up",int(p["amt"]))
-   if c:send(c,"Top-up successful: ₦{:,}".format(int(p["amt"])),buttons())
+  d=r.get("data",{});pending=DB["pending"].get(ref,{})
+  if d.get("status")=="success" and int(d.get("amount",0))>=int(pending.get("amt",0))*100:
+   DB["used"].append(ref);DB["pending"].pop(ref,None);save();add_balance(uid,int(pending["amt"]))
+   add_history(uid,"Top Up","Wallet top-up",int(pending["amt"]))
+   if chat:send(chat,"Top-up successful: ₦{:,}\nWallet balance: ₦****\n\nChoose service:".format(int(pending["amt"])),menu_buttons())
    return
-def topup(u,amt):
- ref="BW"+uuid.uuid4().hex[:16];DB["pending"][ref]={"uid":u,"amt":amt};save()
- r=requests.post("https://api.paystack.co/transaction/initialize",headers={"Authorization":"Bearer "+PS},json={"email":u+"@billsworld.example.com","amount":amt*100,"reference":ref},timeout=20).json()
- if not r.get("data",{}).get("authorization_url"):DB["pending"].pop(ref,None);save();return None
- threading.Thread(target=verify_topup,args=(None,u,ref),daemon=True).start()
- return {"ref":ref,"amount":amt,"email":u+"@billsworld.example.com","public_key":PK}
-def valid(s):
+def start_topup(uid,amount,chat=None):
+ ref="BW"+uuid.uuid4().hex[:16];DB["pending"][ref]={"uid":uid,"amt":amount};save()
+ r=requests.post("https://api.paystack.co/transaction/initialize",headers={"Authorization":"Bearer "+PAYSTACK_SECRET},json={"email":uid+"@billsworld.example.com","amount":amount*100,"reference":ref},timeout=20).json()
+ url=r.get("data",{}).get("authorization_url")
+ if not url:DB["pending"].pop(ref,None);save();return None
+ DB["pending"][ref]["url"]=url;save()
+ threading.Thread(target=auto_verify,args=(chat,uid,ref),daemon=True).start()
+ return {"ref":ref,"amount":amount,"balance":bal(uid),"email":uid+"@billsworld.example.com","public_key":PAYSTACK_PUBLIC_KEY}
+def valid_user(init_data):
  try:
-  p=dict(parse_qsl(s,keep_blank_values=True));h=p.pop("hash","")
-  k=hmac.new(b"WebAppData",BOT.encode(),hashlib.sha256).digest()
-  x="\n".join(a+"="+p[a] for a in sorted(p))
-  return str(json.loads(p["user"])["id"]) if hmac.compare_digest(hmac.new(k,x.encode(),hashlib.sha256).hexdigest(),h) else None
+  pairs=dict(parse_qsl(init_data,keep_blank_values=True));got=pairs.pop("hash","")
+  check="\n".join(k+"="+pairs[k] for k in sorted(pairs))
+  secret=hmac.new(b"WebAppData",BOT_TOKEN.encode(),hashlib.sha256).digest()
+  if not hmac.compare_digest(hmac.new(secret,check.encode(),hashlib.sha256).hexdigest(),got):return None
+  return str(json.loads(pairs["user"])["id"])
  except Exception:return None
-HTML="""<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
-<script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script>
-<style>body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}.card,.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;margin:12px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{text-align:center;font-weight:700;margin:0}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0;box-sizing:border-box}.hidden{display:none}.msg{color:#b9f0cc;white-space:pre-wrap}.bal{font-size:38px;font-weight:800}.row{display:flex;justify-content:space-between;align-items:center}.eye,.gear{width:44px;height:44px;border-radius:50%;padding:0;margin:0}.prestige{background:linear-gradient(135deg,#151515,#3a2b00);border:1px solid #d4af37;border-radius:20px;padding:18px}.bar{height:12px;background:#333;border-radius:99px;overflow:hidden}.fill{height:100%;background:#ffd700}.pinbox{background:#fff;color:#000;padding:14px;border-radius:12px;font-size:22px;font-weight:800;text-align:center}</style>
-<div class=row><div><h1>Bills World</h1><p>Airtime, Data, Betting and Wallet</p></div><button class=gear onclick="show('settings')">⚙</button></div>
-<div class=card>Wallet balance<div class=row><div class=bal id=bal>₦****</div><button class=eye id=eye onclick=toggle()>👁</button></div></div>
-<div class=prestige onclick="show('prestige')"><div>👑 Prestige</div><h2 id=plevel>Loading...</h2><div id=pspent></div><div class=bar><div class=fill id=pfill></div></div><div id=pnext></div><button>Explore Benefits</button></div>
-<div class=grid style='margin-top:12px'>
-<div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div>
-<div class=tile onclick="show('bet')">🎰 Betting<br><small>Fund account</small></div><div class=tile>Electricity<br><small>Coming soon</small></div>
-<div class=tile>Cable TV<br><small>Coming soon</small></div><div class=tile onclick="show('pin')">Airtime PIN</div>
-<div class=tile onclick="show('hist')">Transactions</div><div class=tile onclick="show('prestige')">👑 Prestige</div>
-<div class=tile>🎮 Games<br><small>Coming soon</small></div></div>
-<div class='card hidden' id=prestige><h3>👑 Prestige Benefits</h3><div id=benefits></div></div>
-<div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password maxlength=4 placeholder='4-digit PIN'><button onclick=buyAir()>Buy Now</button><p class=msg id=amsg></p></div>
-<div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=plans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=dplan></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password maxlength=4 placeholder='4-digit PIN'><button onclick=buyData()>Buy Now</button><p class=msg id=dmsg></p></div>
-<div class='card hidden' id=bet><h3>🎰 Betting Funding</h3><p class=msg>Below ₦1,000 charge ₦50. ₦1,000 and above charge ₦100.</p><select id=bcomp><option>Loading companies...</option></select><input id=bcust placeholder='Customer ID'><button onclick=verifyBet()>Verify Customer</button><p class=msg id=bname></p><input id=bamt type=number placeholder='Amount' oninput=betTotal()><p class=msg id=btotal></p><input id=bpin type=password maxlength=4 placeholder='4-digit PIN'><button id=bbtn onclick=fundBet()>Fund Account</button><p class=msg id=bmsg></p></div>
-<div class='card hidden' id=pin><h3>Airtime PIN</h3><select id=pnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=pamt><option>100</option><option>200</option><option>500</option><option>1000</option></select><select id=pqty><option>1</option><option>2</option><option>5</option><option>10</option></select><input id=ppin type=password maxlength=4 placeholder='4-digit PIN'><button id=pbtn onclick=genPin()>Generate PIN</button><div id=pins></div><p class=msg id=pmsg></p></div>
-<div class='card hidden' id=hist><h3>Transactions</h3><div id=histlist class=msg></div></div>
-<div class='card hidden' id=settings><h3>Settings</h3><button onclick="show('help')">Help</button><button onclick="show('reset')">Reset PIN</button></div>
-<div class='card hidden' id=help><h3>Help</h3><p>Top up, then buy airtime, data, Airtime PIN or fund betting with your PIN. Betting charge is ₦50 below ₦1,000 and ₦100 from ₦1,000.</p><button onclick="show('settings')">Back</button></div>
-<div class='card hidden' id=reset><h3>Reset PIN</h3><button onclick=sendCode()>Send Code to Telegram</button><input id=rcode maxlength=6 placeholder='6-digit code'><input id=newpin type=password maxlength=4 placeholder='New PIN'><input id=newpin2 type=password maxlength=4 placeholder='Confirm PIN'><button onclick=resetPin()>Reset PIN</button><p class=msg id=rmsg></p></div>
-<div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button onclick=pay()>Pay Securely</button><p class=msg id=msg></p></div>
-<script>const tg=Telegram.WebApp;tg.ready();tg.expand();let bv=0,bs=false;
-function toggle(){bs=!bs;bal.innerText=bs?'₦'+bv.toLocaleString():'₦****';eye.innerText=bs?'🙈':'👁'}
-function show(id){['air','dat','bet','pin','hist','settings','help','reset','prestige'].forEach(x=>document.getElementById(x).classList.add('hidden'));let e=document.getElementById(id);e.classList.remove('hidden');if(id=='dat')plans();if(id=='bet')loadBet();if(id=='hist')loadHist();scrollTo(0,e.offsetTop-10)}
-async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}
-async function load(){let d=await api('/api/me',{});bv=+d.balance||0;if(bs)bal.innerText='₦'+bv.toLocaleString();let p=d.prestige;plevel.innerText=p.icon+' '+p.level+' Member';pspent.innerText='Completed trades: ₦'+p.spent.toLocaleString();pfill.style.width=p.progress+'%';pnext.innerText=p.next_level?'Spend ₦'+p.remaining.toLocaleString()+' more to reach '+p.next_level:'Highest level 👑';benefits.innerHTML=p.levels.map(l=>'<p><b>'+l.icon+' '+l.name+'</b> '+(l.unlocked?'✅':'🔒')+'<br><small>Complete ₦'+l.spend.toLocaleString()+'</small><br>'+l.benefits.join('<br>')+'</p>').join('');return bv}
-async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value,pin:apin.value});amsg.innerText=d.message||d.error;apin.value='';load()}
-async function plans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});dplan.innerHTML=d.plans.length?d.plans.map(p=>'<option value="'+p.code+'">₦'+p.price.toLocaleString()+' - '+p.name+'</option>').join(''):'<option>No plans now</option>'}
-async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value,pin:dpin.value});dmsg.innerText=d.message||d.error;dpin.value='';load()}
-async function loadBet(){let d=await api('/api/betting/providers',{});bcomp.innerHTML=d.providers.length?d.providers.map(p=>'<option value="'+p.code+'">'+p.name+'</option>').join(''):'<option>No companies now</option>'}
-async function verifyBet(){bname.innerText='Verifying...';let d=await api('/api/betting/verify',{company:bcomp.value,customer_id:bcust.value});bname.innerText=d.message||d.error}
-function betTotal(){let a=+bamt.value||0,c=a<1000?50:100;btotal.innerText=a?'₦'+a.toLocaleString()+' + ₦'+c+' = ₦'+(a+c).toLocaleString():''}
-async function fundBet(){bbtn.disabled=true;bmsg.innerText='Processing...';let d=await api('/api/betting/fund',{company:bcomp.value,company_name:bcomp.options[bcomp.selectedIndex].text,customer_id:bcust.value,amount:bamt.value,pin:bpin.value});bmsg.innerText=d.message||d.error;bpin.value='';bbtn.disabled=false;load()}
-function copyPin(p){navigator.clipboard&&navigator.clipboard.writeText(p);pmsg.innerText='PIN copied: '+p}
-async function genPin(){pbtn.disabled=true;pmsg.innerText='Generating...';let d=await api('/api/airtimepin',{network:pnet.value,amount:pamt.value,quantity:pqty.value,pin:ppin.value});let t=d.message||d.error||'',f=t.match(/\\b\\d{12,20}\\b/g)||[];pins.innerHTML=f.map(p=>'<div class=pinbox>'+p+'</div><button onclick="copyPin(\\''+p+'\\')">Copy PIN</button>').join('');pmsg.innerText=f.length?'PIN also sent to bot chat.':t;ppin.value='';pbtn.disabled=false;load()}
-async function loadHist(){let d=await api('/api/history',{});histlist.innerHTML=d.rows.length?d.rows.map(r=>'<p><b>'+r.kind+'</b> ₦'+r.amount.toLocaleString()+'<br>'+r.detail+'</p>').join(''):'No transaction yet.'}
-async function sendCode(){let d=await api('/api/resetpin/request',{});rmsg.innerText=d.message||d.error}
-async function resetPin(){let d=await api('/api/resetpin',{code:rcode.value,new_pin:newpin.value,confirm_pin:newpin2.value});rmsg.innerText=d.message||d.error}
-async function pay(){let a=+amt.value,start=await load(),d=await api('/api/topup',{amount:a});if(!d.ref){msg.innerText=d.error;return}msg.innerText='Waiting for payment...';let n=0,t=setInterval(async()=>{if(await load()>=start+a){clearInterval(t);msg.innerText='Top-up successful'}else if(++n>40)clearInterval(t)},3000);PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref}).openIframe()}
-load();setInterval(load,10000)</script>"""
-def clean(t):return str(t).replace("NGN ","₦").replace("NGN","₦")
-def askpin(c,u,p,s):
- state[u]={"step":"pin" if haspin(u) else "newpin","p":p};send(c,s+"\n\nEnter your 4-digit PIN:" if haspin(u) else s+"\n\nCreate your 4-digit PIN:")
-def finish(c,u,p):
- r=buy_airtime(u,p["n"],p["phone"],p["amt"]) if p["t"]=="air" else buy_data(u,p["n"],p["plan"],p["phone"])
- if r.get("message"):add_history(u,"Buy Airtime" if p["t"]=="air" else "Buy Data",p["detail"],p["amt"])
- state.pop(u,None);send(c,clean(r.get("message") or r.get("error")),buttons())
-def callback(cb):
- u=str(cb["from"]["id"]);c=cb["message"]["chat"]["id"];m=cb["message"]["message_id"];d=cb["data"]
- requests.post(TG+"/answerCallbackQuery",json={"callback_query_id":cb["id"],"text":"₦{:,}".format(bal(u)) if d=="balance" else "","show_alert":d=="balance"},timeout=10)
- if not DB_OK:edit(c,m,"Wallet unavailable.");return
- if d=="menu":state.pop(u,None);edit(c,m,mtext(u),buttons())
- elif d in("showbal","hidebal"):edit(c,m,mtext(u,d=="showbal"),buttons(d=="showbal"))
- elif d=="settings":edit(c,m,"Settings",[[{"text":"Help","callback_data":"help"}],[{"text":"Reset PIN","callback_data":"resetpin"}],BACK[0]])
- elif d=="help":edit(c,m,HELP,BACKS)
- elif d=="history":edit(c,m,histtext(u),BACK)
- elif d=="prestige":edit(c,m,prestext(u),BACK)
- elif d=="resetpin":sendcode(u);state[u]={"step":"code"};send(c,"Enter the 6-digit code sent to Telegram:")
- elif d in("topup","airtimepin","betting"):
-  b=[[{"text":"Open Bills World App","web_app":{"url":URL+"/app"}}],BACK[0]] if URL else BACK
-  edit(c,m,"Open Bills World App and tap "+d.replace("topup","Top Up Wallet").replace("airtimepin","Airtime PIN").title()+".",b)
- elif d=="airtime":edit(c,m,"Choose network:",[[{"text":n,"callback_data":"airnet:"+k}] for k,n in NETWORKS.items()]+BACK)
- elif d.startswith("airnet:"):state[u]={"step":"aphone","n":d.split(":")[1]};edit(c,m,"Enter phone number:",BACK)
- elif d=="data":edit(c,m,"Choose network:",[[{"text":n,"callback_data":"datanet:"+k}] for k,n in NETWORKS.items()]+BACK)
- elif d.startswith("datanet:"):
-  k=d.split(":")[1];ps=plans_for(k)[:30]
-  edit(c,m,"Choose plan:",[[{"text":short(p),"callback_data":"plan:"+k+":"+p["code"]}] for p in ps]+BACK) if ps else edit(c,m,"No plans now.",BACK)
- elif d.startswith("plan:"):
-  _,k,code=d.split(":");p=[x for x in get_plans(force=True) if x["code"]==code]
-  if not p:edit(c,m,"Plan unavailable.",BACK);return
-  state[u]={"step":"dphone","n":k,"plan":code,"amt":p[0]["price"],"s":short(p[0])};send(c,short(p[0])+"\nEnter phone number:")
-def message(msg):
- u=str(msg["from"]["id"]);c=msg["chat"]["id"];t=msg.get("text","").strip()
- if t.startswith("/start"):state.pop(u,None);menu(c,u);return
- if t.startswith("/help"):send(c,HELP,BACKS);return
- if t.startswith("/prestige"):send(c,prestext(u),BACK);return
- if t.startswith("/history"):send(c,histtext(u),BACK);return
- s=state.get(u,{})
- if s.get("step")=="code":
-  if not checkcode(u,t):state.pop(u,None);send(c,"Wrong or expired code.",buttons())
-  else:state[u]={"step":"resetnew"};send(c,"Enter new 4-digit PIN:")
- elif s.get("step")=="resetnew":
-  if len(t)!=4 or not t.isdigit():send(c,"PIN must be 4 numbers:")
-  else:state[u]={"step":"resetconfirm","pin":t};send(c,"Enter new PIN again:")
- elif s.get("step")=="resetconfirm":
-  if t!=s["pin"]:state.pop(u,None);send(c,"PIN did not match.",buttons())
-  else:setpin(u,t);DB["reset_codes"].pop(u,None);save();state.pop(u,None);send(c,"PIN reset successful.",buttons())
- elif s.get("step")=="newpin":
-  if len(t)!=4 or not t.isdigit():send(c,"PIN must be 4 numbers:")
-  else:state[u]={"step":"confirm","p":s["p"],"pin":t};send(c,"Enter PIN again:")
- elif s.get("step")=="confirm":
-  if t!=s["pin"]:state.pop(u,None);send(c,"PIN did not match.",buttons())
-  else:setpin(u,t);finish(c,u,s["p"])
- elif s.get("step")=="pin":
-  if checkpin(u,t):finish(c,u,s["p"])
-  else:state.pop(u,None);send(c,"Wrong PIN. Cancelled.",buttons())
- elif s.get("step")=="aphone":
-  if len(t)!=11 or not t.isdigit():send(c,"Enter correct 11-digit phone:")
-  else:state[u]={"step":"aamt","n":s["n"],"phone":t};send(c,"Enter amount, minimum ₦50:")
- elif s.get("step")=="aamt":
-  if not t.isdigit() or int(t)<50:send(c,"Enter amount from ₦50:")
-  else:askpin(c,u,{"t":"air","n":s["n"],"phone":s["phone"],"amt":int(t),"detail":"{} ₦{} to {}".format(NETWORKS[s["n"]],t,s["phone"])},"Airtime ₦"+t+" to "+s["phone"])
- elif s.get("step")=="dphone":
-  if len(t)!=11 or not t.isdigit():send(c,"Enter correct 11-digit phone:")
-  else:askpin(c,u,{"t":"data","n":s["n"],"plan":s["plan"],"phone":t,"amt":s["amt"],"detail":"Data to "+t},s["s"]+" to "+t)
- else:menu(c,u)
+APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}.top{display:flex;justify-content:space-between;align-items:flex-start}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.gear{width:42px;height:42px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.balrow{display:flex;justify-content:space-between;align-items:center}.bal{font-size:38px;font-weight:800}.eye{width:46px;height:46px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc;white-space:pre-wrap;word-break:break-word}.hidden{display:none}li{margin:8px 0}small{color:#9fd8b4}.pinbox{background:#fff;color:#06110b;border-radius:12px;padding:14px;margin:8px 0;font-size:22px;font-weight:800;letter-spacing:1px;text-align:center;word-break:break-all}.hist{border-bottom:1px solid #1d5c38;padding:10px 0}.prestige{background:linear-gradient(135deg,#151515,#3a2b00);border:1px solid #d4af37;border-radius:22px;padding:18px;margin:12px 0}.prestige h2{margin:4px 0;color:#ffd700}.bar{height:12px;background:#333;border-radius:99px;overflow:hidden;margin:12px 0}.fill{height:100%;background:linear-gradient(90deg,#18b85c,#ffd700);width:0%}.levels{display:flex;justify-content:space-between;font-size:11px;color:#ccc;text-align:center}.levels b{color:#ffd700}.promo{display:flex;gap:12px;overflow-x:auto;padding:4px 0 10px}.banner{min-width:82%;border-radius:20px;padding:20px;background:linear-gradient(135deg,#0d5c2e,#18b85c)}.banner:nth-child(2){background:linear-gradient(135deg,#7a5200,#d4af37);color:#111}.banner:nth-child(3){background:linear-gradient(135deg,#123,#2563eb)}.banner h3{margin:0 0 8px;font-size:24px}.benefit{border:1px solid #1d5c38;border-radius:16px;padding:14px;margin:10px 0;background:#0e2417}.locked{opacity:.55}</style></head><body><div class=top><div><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div></div><button class=gear onclick="show('settings')" aria-label=Settings>⚙</button></div><div class=card>Wallet balance<div class=balrow><div class=bal id=bal>₦****</div><button class=eye id=eye onclick=toggleBal() aria-label='Show balance'>👁</button></div></div><div class=prestige onclick="show('prestige')"><div>👑 Bills World Prestige</div><h2 id=plevel>Loading level...</h2><div id=pspent>Completed trades: ₦0</div><div class=bar><div class=fill id=pfill></div></div><div id=pnext>Trade to level up</div><div class=levels id=plevels></div><button>Explore Benefits ›</button></div><div class=promo><div class=banner onclick="show('dat')"><h3>Huge data deals</h3><div>Small money, fast delivery. Tap to buy data.</div></div><div class=banner onclick="show('pin')"><h3>Airtime PIN</h3><div>Generate code to load later or sell.</div></div><div class=banner onclick="show('prestige')"><h3>Level up 👑</h3><div>Complete trades, unlock Prestige benefits.</div></div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile>Electricity<br><small>Coming soon</small></div><div class=tile>Cable TV<br><small>Coming soon</small></div><div class=tile onclick="show('pin')">Airtime PIN<br><small>Generate code</small></div><div class=tile onclick="show('hist')">Transactions<br><small>History</small></div><div class=tile onclick="show('prestige')">👑 Prestige<br><small>My level</small></div><div class=tile>🎮 Games<br><small>Coming soon</small></div></div><div class='card hidden' id=prestige><h3>👑 Prestige Level Benefits</h3><p class=msg>Rewards are reviewed only after you complete a level through successful trades.</p><div id=benefits>Loading...</div><button onclick="show('dat')">Trade and Level Up</button></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>【entity-AIRTEL¦canonical_name=AIRTEL】</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>【entity-AIRTEL¦canonical_name=AIRTEL】</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class='card hidden' id=pin><h3>Airtime PIN Generator</h3><p class=msg>Generate recharge PIN code to load later or sell. Use Copy PIN button.</p><select id=pnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>【entity-AIRTEL¦canonical_name=AIRTEL】</option></select><select id=pamt><option value=100>₦100</option><option value=200>₦200</option><option value=500>₦500</option><option value=1000>₦1,000</option></select><select id=pqty><option value=1>1 code</option><option value=2>2 codes</option><option value=5>5 codes</option><option value=10>10 codes</option></select><input id=ppin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=pbtn onclick=genPin()>Generate Airtime PIN</button><div id=pins></div><p class=msg id=pmsg></p></div><div class='card hidden' id=hist><h3>Transactions</h3><div id=histlist class=msg>Loading...</div></div><div class='card hidden' id=settings><h3>Settings</h3><button onclick="show('help')">Help</button><button onclick="show('reset')">Reset PIN</button></div><div class='card hidden' id=help><h3>Help</h3><ol><li>Top Up Wallet: enter amount below, tap Pay Securely.</li><li>Buy Airtime: choose network, enter phone, amount and PIN.</li><li>Buy Data: choose network and plan, enter phone and PIN.</li><li>Airtime PIN: generate code, tap Copy PIN, or use PIN sent to bot chat. Keep PIN secret.</li><li>Prestige level rises from completed trades only.</li><li>Balance is hidden for security. Tap eye to show or hide.</li><li>Transactions: tap Transactions tile to see history.</li><li>Reset PIN: tap gear at top, Reset PIN, Send Code to Telegram.</li><li>Withdraw to bank: coming soon.</li></ol><button onclick="show('settings')">Back to Settings</button></div><div class='card hidden' id=reset><h3>Reset PIN</h3><button onclick=sendCode()>Send Code to Telegram</button><input id=rcode type=tel inputmode=numeric maxlength=6 placeholder='6-digit code from Telegram'><input id=newpin type=password inputmode=numeric maxlength=4 placeholder='New 4-digit PIN'><input id=newpin2 type=password inputmode=numeric maxlength=4 placeholder='Confirm new PIN'><button onclick=resetPin()>Reset PIN</button><button onclick="show('settings')">Back to Settings</button><p class=msg id=rmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();let balVal=0,balShown=false;function renderBal(){bal.innerText=balShown?'₦'+balVal.toLocaleString():'₦****';eye.innerText=balShown?'🙈':'👁'}function toggleBal(){balShown=!balShown;renderBal()}function show(id){['air','dat','pin','hist','settings','help','reset','prestige'].forEach(x=>document.getElementById(x).classList.add('hidden'));document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans();if(id=='hist')loadHistory();window.scrollTo(0,document.getElementById(id).offsetTop-10)}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}function renderPrestige(p){if(!p)return;plevel.innerText=p.icon+' You are a '+p.level+' Member';pspent.innerText='Completed trades: ₦'+Number(p.spent).toLocaleString();pfill.style.width=p.progress+'%';pnext.innerText=p.next_level?('Spend ₦'+Number(p.remaining).toLocaleString()+' more to reach '+p.next_level):'Highest level reached 👑';plevels.innerHTML=p.levels.map(l=>'<span>'+(l.unlocked?'✅':'👑')+'<br><b>'+l.name+'</b></span>').join('');benefits.innerHTML=p.levels.map(l=>'<div class="benefit '+(l.unlocked?'':'locked')+'"><b>'+l.icon+' '+l.name+'</b> '+(l.unlocked?'✅ Unlocked':'🔒 Locked')+'<br><small>Complete ₦'+Number(l.spend).toLocaleString()+' in successful trades</small><br>'+l.benefits.map(b=>'• '+b).join('<br>')+'</div>').join('')}async function load(){let d=await api('/api/me',{});balVal=Number(d.balance||0);renderBal();renderPrestige(d.prestige);return balVal}async function loadHistory(){histlist.innerText='Loading...';let d=await api('/api/history',{});if(!d.rows||!d.rows.length){histlist.innerText='No transaction yet.';return}histlist.innerHTML=d.rows.map(r=>'<div class=hist><b>'+r.kind+'</b> - ₦'+Number(r.amount).toLocaleString()+'<br>'+r.detail+'<br><small>'+r.when+' | Balance ₦****</small></div>').join('')}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value,pin:apin.value});amsg.innerText=(d.message||d.error).replace(/NGN ?/g,'₦');apin.value='';load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">₦'+p.price.toLocaleString()+' - '+p.name.replace(/^₦[0-9,]+ - /,'')+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value,pin:dpin.value});dmsg.innerText=(d.message||d.error).replace(/NGN ?/g,'₦');dpin.value='';load()}function copyPin(p){if(navigator.clipboard){navigator.clipboard.writeText(p);pmsg.innerText='PIN copied. Paste it in dial code.'}else{pmsg.innerText='Copy this PIN: '+p}}async function genPin(){pbtn.disabled=true;pins.innerHTML='';pmsg.innerText='Generating... Do not close app.';try{let d=await api('/api/airtimepin',{network:pnet.value,amount:pamt.value,quantity:pqty.value,pin:ppin.value});let text=(d.message||d.error||'').replace(/NGN ?/g,'₦');let found=text.match(/\\b\\d{12,20}\\b/g)||[];if(found.length){pins.innerHTML=found.map(p=>'<div class=pinbox>'+p+'</div><button onclick="copyPin(\\''+p+'\\')">Copy PIN</button>').join('');pmsg.innerText='PIN also sent to bot chat. Keep PIN secret.'}else{pmsg.innerText=text}}catch(e){pmsg.innerText='Network error. Check balance and bot chat before trying again.'}ppin.value='';pbtn.disabled=false;load()}async function sendCode(){rmsg.innerText='Sending code...';let d=await api('/api/resetpin/request',{});rmsg.innerText=d.message||d.error}async function resetPin(){rmsg.innerText='Processing...';let d=await api('/api/resetpin',{code:rcode.value,new_pin:newpin.value,confirm_pin:newpin2.value});rmsg.innerText=d.message||d.error;rcode.value='';newpin.value='';newpin2.value=''}function watchTopup(start,amount){msg.innerText='Waiting for payment confirmation...';let n=0;let t=setInterval(async()=>{n++;let now=await load();if(now>=start+amount){clearInterval(t);msg.innerText='Top-up successful: ₦'+amount.toLocaleString();amt.value=''}else if(n>=40){clearInterval(t);msg.innerText='If you paid, balance will update automatically.'}},3000)}async function topup(){try{msg.innerText='Preparing...';let amount=Number(amt.value);let start=await load();let d=await api('/api/topup',{amount:amount});if(!d.ref){msg.innerText=d.error||'Top-up failed';return}if(!d.public_key){msg.innerText='Payment not ready. Try again later.';return}watchTopup(start,amount);PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Payment received. Crediting automatically...'}}).openIframe()}catch(e){msg.innerText='Top-up failed. Try again.'}}load();setInterval(load,10000)</script></body></html>"""
+def clean_msg(t):return str(t).replace("NGN ","₦").replace("NGN","₦")
+def ask_pin(chat,uid,purchase,summary):
+ if has_pin(uid):
+  state[uid]={"step":"pin_check","purchase":purchase};send(chat,summary+"\n\nEnter your 4-digit PIN to confirm purchase:")
+ else:
+  state[uid]={"step":"pin_create","purchase":purchase};send(chat,summary+"\n\nCreate your 4-digit Bills World PIN:")
+def finish_purchase(chat,uid,p):
+ r=buy_airtime(uid,p["network"],p["phone"],p["amount"]) if p["type"]=="airtime" else buy_data(uid,p["network"],p["plan"],p["phone"])
+ if r.get("message"):
+  if p["type"]=="airtime":add_history(uid,"Buy Airtime","{} ₦{:,} to {}".format(NETWORKS[p["network"]],p["amount"],p["phone"]),p["amount"])
+  else:add_history(uid,"Buy Data","Data to "+p["phone"],data_price(p["plan"]))
+ state.pop(uid,None);send(chat,clean_msg(r.get("message") or r.get("error"))+"\n\nWallet balance: ₦****\nChoose service:",menu_buttons())
+def handle_callback(cb):
+ uid=str(cb["from"]["id"]);chat=cb["message"]["chat"]["id"];mid=cb["message"]["message_id"];data=cb["data"]
+ if data=="balance" and DB_OK:
+  requests.post(TG+"/answerCallbackQuery",json={"callback_query_id":cb["id"],"text":"Wallet balance: ₦{:,}".format(bal(uid)),"show_alert":True},timeout=10)
+  edit(chat,mid,menu_text(uid),menu_buttons());return
+ requests.post(TG+"/answerCallbackQuery",json={"callback_query_id":cb["id"]},timeout=10)
+ if not DB_OK:edit(chat,mid,"Wallet temporarily unavailable.");return
+ if data=="menu":
+  state.pop(uid,None);edit(chat,mid,menu_text(uid),menu_buttons())
+ elif data=="showbal":
+  edit(chat,mid,menu_text(uid,True),menu_buttons(True))
+ elif data=="hidebal":
+  edit(chat,mid,menu_text(uid),menu_buttons())
+ elif data=="prestige":
+  state.pop(uid,None);b=[]
+  if PUBLIC_URL:b.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
+  b.append(BACK_MENU[0]);edit(chat,mid,prestige_text(uid),b)
+ elif data=="history":
+  state.pop(uid,None);edit(chat,mid,history_text(uid),BACK_MENU)
+ elif data=="settings":
+  state.pop(uid,None);edit(chat,mid,"Settings\n\nChoose:",settings_buttons())
+ elif data=="help":
+  state.pop(uid,None);edit(chat,mid,HELP_TEXT,BACK_SETTINGS)
+ elif data=="airtimepin":
+  state.pop(uid,None);b=[]
+  if PUBLIC_URL:b.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
+  b.append(BACK_MENU[0]);edit(chat,mid,"Airtime PIN Generator\n\nGenerate recharge PIN code to load later or sell.\n\nOpen Bills World App and tap Airtime PIN.",b)
+ elif data=="resetpin":
+  send_reset_code(uid);state[uid]={"step":"reset_code"}
+  send(chat,"Reset PIN\n\nI sent a 6-digit code to your Telegram. Enter the code here:")
+ elif data=="topup":
+  state.pop(uid,None);b=[]
+  if PUBLIC_URL:b.append([{"text":"Open Bills World App to Top Up","web_app":{"url":PUBLIC_URL+"/app"}}])
+  b.append(BACK_MENU[0]);edit(chat,mid,"Top up inside Bills World App.\n\nTap below, enter amount, tap Pay Securely. Wallet credits automatically.",b)
+ elif data in ("withdraw","wdconfirm") or data.startswith("wdbank:"):
+  state.pop(uid,None);edit(chat,mid,"Withdraw to bank is coming soon.\n\nWallet balance: ₦****\nChoose service:",menu_buttons())
+ elif data=="airtime":
+  b=[[{"text":n,"callback_data":"airnet:"+c}] for c,n in NETWORKS.items()];b.append(BACK_MENU[0]);edit(chat,mid,"Choose airtime network:",b)
+ elif data.startswith("airnet:"):
+  state[uid]={"step":"airtime_phone","network":data.split(":")[1]};edit(chat,mid,"Enter phone number for airtime:",BACK_AIR)
+ elif data=="data":
+  b=[[{"text":n,"callback_data":"datanet:"+c}] for c,n in NETWORKS.items()];b.append(BACK_MENU[0]);edit(chat,mid,"Choose data network:",b)
+ elif data.startswith("datanet:"):
+  code=data.split(":")[1];plans=plans_for(code)[:30]
+  if not plans:edit(chat,mid,"No data plans right now.",BACK_DATA);return
+  b=[[{"text":short_plan(p),"callback_data":"plan:{}:{}:{}".format(code,p["code"],p["price"])}] for p in plans]
+  b.append(BACK_DATA[0]);edit(chat,mid,"Choose "+NETWORKS[code]+" data plan:",b)
+ elif data.startswith("plan:"):
+  parts=data.split(":");code=parts[1];plan_code=parts[2]
+  fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
+  if not fresh:edit(chat,mid,"Plan no longer available.",BACK_DATA);return
+  p=fresh[0];state[uid]={"step":"data_phone","network":code,"plan":plan_code,"price":p["price"],"summary":short_plan(p)}
+  send(chat,short_plan(p)+chr(10)+"Enter phone number for data:")
+def handle_message(msg):
+ uid=str(msg["from"]["id"]);chat=msg["chat"]["id"];text=msg.get("text","").strip()
+ if text.startswith("/myid"):send(chat,"Your Telegram ID: "+uid);return
+ if not DB_OK:send(chat,"Wallet temporarily unavailable.");return
+ if text.startswith("/start"):state.pop(uid,None);menu(chat,uid);return
+ if text.startswith("/prestige"):state.pop(uid,None);send(chat,prestige_text(uid),BACK_MENU);return
+ if text.startswith("/history"):state.pop(uid,None);send(chat,history_text(uid),BACK_MENU);return
+ if text.startswith("/help"):state.pop(uid,None);send(chat,HELP_TEXT,BACK_SETTINGS);return
+ if text.startswith("/settings"):state.pop(uid,None);send(chat,"Settings\n\nChoose:",settings_buttons());return
+ if text.startswith("/resetpin"):
+  send_reset_code(uid);state[uid]={"step":"reset_code"};send(chat,"Reset PIN\n\nI sent a 6-digit code to your Telegram. Enter the code here:");return
+ st=state.get(uid,{})
+ if st.get("step")=="reset_code":
+  if not check_reset_code(uid,text):state.pop(uid,None);send(chat,"Wrong or expired code. Reset cancelled.\n\n"+menu_text(uid),menu_buttons());return
+  state[uid]={"step":"reset_new"};send(chat,"Code correct. Enter new 4-digit PIN:")
+ elif st.get("step")=="reset_new":
+  if not(text.isdigit() and len(text)==4):send(chat,"PIN must be 4 numbers. Try again:");return
+  state[uid]={"step":"reset_confirm","new_pin":text};send(chat,"Enter new PIN again to confirm:")
+ elif st.get("step")=="reset_confirm":
+  if text!=st["new_pin"]:state.pop(uid,None);send(chat,"PIN did not match. Reset cancelled.\n\n"+menu_text(uid),menu_buttons());return
+  set_pin(uid,text);clear_reset_code(uid);state.pop(uid,None);send(chat,"PIN reset successful.\n\n"+menu_text(uid),menu_buttons())
+ elif st.get("step")=="pin_create":
+  if not(text.isdigit() and len(text)==4):send(chat,"PIN must be 4 numbers. Try again:");return
+  state[uid]={"step":"pin_confirm","purchase":st["purchase"],"new_pin":text};send(chat,"Enter PIN again to confirm:")
+ elif st.get("step")=="pin_confirm":
+  if text!=st["new_pin"]:state.pop(uid,None);send(chat,"PIN did not match. Purchase cancelled.\n\n"+menu_text(uid),menu_buttons());return
+  set_pin(uid,text);send(chat,"PIN created successfully.");finish_purchase(chat,uid,st["purchase"])
+ elif st.get("step")=="pin_check":
+  if not check_pin(uid,text):state.pop(uid,None);send(chat,"Wrong PIN. Purchase cancelled.\n\n"+menu_text(uid),menu_buttons());return
+  finish_purchase(chat,uid,st["purchase"])
+ elif st.get("step") in ("topup_amount","wd_amount","wd_bank","wd_account","wd_confirm"):
+  state.pop(uid,None);menu(chat,uid)
+ elif st.get("step")=="airtime_phone":
+  if not(text.isdigit() and len(text)==11):send(chat,"Enter correct 11-digit phone number.");return
+  state[uid]={"step":"airtime_amount","network":st["network"],"phone":text};send(chat,"Enter airtime amount. Minimum ₦50.")
+ elif st.get("step")=="airtime_amount":
+  if not text.isdigit() or int(text)<50:send(chat,"Enter amount from ₦50 upward.");return
+  p={"type":"airtime","network":st["network"],"phone":st["phone"],"amount":int(text)}
+  ask_pin(chat,uid,p,"Airtime: {} ₦{:,} to {}".format(NETWORKS[st["network"]],int(text),st["phone"]))
+ elif st.get("step")=="data_phone":
+  if not(text.isdigit() and len(text)==11):send(chat,"Enter correct 11-digit phone number.");return
+  p={"type":"data","network":st["network"],"plan":st["plan"],"phone":text}
+  ask_pin(chat,uid,p,"Data: {} to {}".format(st.get("summary",""),text))
+ else:menu(chat,uid)
 def poll():
- off=0
+ offset=0
  while True:
   try:
-   for x in requests.get(TG+"/getUpdates",params={"timeout":30,"offset":off},timeout=40).json().get("result",[]):
-    off=x["update_id"]+1
-    if "callback_query" in x:callback(x["callback_query"])
-    elif "message" in x:message(x["message"])
-  except Exception:time.sleep(5)
-class H(BaseHTTPRequestHandler):
- def reply(self,code,body,ct="application/json"):
-  b=body.encode();self.send_response(code);self.send_header("Content-Type",ct);self.end_headers();self.wfile.write(b)
- def do_GET(self):self.reply(200,HTML if self.path.startswith("/app") else "Bills World running","text/html; charset=utf-8")
+   r=requests.get(TG+"/getUpdates",params={"timeout":30,"offset":offset},timeout=40).json()
+   for u in r.get("result",[]):
+    offset=u["update_id"]+1
+    if "callback_query" in u:handle_callback(u["callback_query"])
+    elif "message" in u:handle_message(u["message"])
+  except Exception as e:print("poll error",type(e).__name__,flush=True);time.sleep(5)
+class Handler(BaseHTTPRequestHandler):
+ def reply(self,code,body,ctype="application/json"):
+  data=body.encode() if isinstance(body,str) else body
+  self.send_response(code);self.send_header("Content-Type",ctype);self.end_headers();self.wfile.write(data)
+ def do_GET(self):
+  if self.path.startswith("/app"):self.reply(200,APP_HTML,"text/html; charset=utf-8");return
+  self.reply(200,"Bills World running","text/plain; charset=utf-8")
  def do_POST(self):
-  try:b=json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
-  except Exception:b={}
-  u=valid(b.get("initData",""))
-  if not u or not DB_OK:self.reply(401,json.dumps({"error":"Open from Telegram bot"}));return
-  p=self.path
-  if p=="/api/me":self.reply(200,json.dumps({"balance":bal(u),"prestige":mypres(u)}))
-  elif p=="/api/history":self.reply(200,json.dumps({"rows":[{"kind":r.get("kind",""),"detail":clean(r.get("detail","")),"amount":int(r.get("amount",0))} for r in get_history(u)]}))
-  elif p=="/api/betting/providers":self.reply(200,json.dumps({"providers":get_betting_providers()}))
-  elif p=="/api/betting/verify":
-   ok,name=verify_betting_customer(str(b.get("company","")),str(b.get("customer_id","")))
-   self.reply(200,json.dumps({"message":"Verified: "+name} if ok else {"error":name}))
-  elif p=="/api/betting/fund":
-   co=str(b.get("company",""));cust=str(b.get("customer_id","")).strip();amt=int(float(b.get("amount") or 0))
-   prov=[x for x in get_betting_providers() if x["code"]==co]
-   if not prov or not cust:self.reply(200,json.dumps({"error":"Choose company and enter Customer ID"}));return
-   if amt<prov[0]["min"] or amt>prov[0]["max"]:self.reply(200,json.dumps({"error":"Amount must be ₦{:,} to ₦{:,}".format(prov[0]["min"],prov[0]["max"])}));return
-   e=apppin(u,b.get("pin"))
-   if e:self.reply(200,json.dumps({"error":e}));return
-   total=betting_total(amt)
-   if bal(u)<total:self.reply(200,json.dumps({"error":"Insufficient balance. Need ₦{:,}".format(total)}));return
-   ok,name=verify_betting_customer(co,cust)
-   if not ok:self.reply(200,json.dumps({"error":name}));return
-   deduct_balance(u,total);status,res=fund_betting_account(co,cust,amt)
-   if status=="failed":add_balance(u,total);self.reply(200,json.dumps({"error":"Funding failed. ₦{:,} refunded.".format(total)}));return
-   add_history(u,"Betting","{} ₦{:,} to {}".format(str(b.get("company_name","Betting"))[:40],amt,cust),amt)
-   self.reply(200,json.dumps({"message":("Processing. Do not fund again yet." if status=="pending" else "Betting funded ₦{:,}. Charge ₦{:,}. Total ₦{:,}.".format(amt,betting_charge(amt),total))}))
-  elif p=="/api/airtimepin":
-   e=apppin(u,b.get("pin"))
-   if e:self.reply(200,json.dumps({"error":e}));return
-   amt=int(b.get("amount") or 0);qty=int(b.get("quantity") or 0);r=generate_epin(u,str(b.get("network","")),amt,qty)
-   if r.get("message"):add_history(u,"Airtime PIN","₦{:,} x {}".format(amt,qty),amt*qty)
+  try:body=json.loads(self.rfile.read(int(self.headers.get("Content-Length",0))) or b"{}")
+  except Exception:body={}
+  uid=valid_user(body.get("initData",""))
+  if not uid or not DB_OK:self.reply(401,json.dumps({"error":"Open from Telegram bot"}));return
+  if self.path=="/api/me":self.reply(200,json.dumps({"balance":bal(uid),"has_pin":has_pin(uid),"prestige":my_prestige(uid)}))
+  elif self.path=="/api/history":
+   rows=[]
+   for r in get_history(uid):
+    rows.append({"when":time.strftime("%d %b %Y %H:%M",time.gmtime(int(r.get("time",0))+3600)),"kind":r.get("kind",""),"detail":clean_msg(r.get("detail","")),"amount":int(r.get("amount",0)),"balance":int(r.get("balance",0))})
+   self.reply(200,json.dumps({"rows":rows}))
+  elif self.path=="/api/airtimepin":
+   code=str(body.get("network",""));amount=int(body.get("amount") or 0);qty=int(body.get("quantity") or 0)
+   err=app_pin(uid,body.get("pin"))
+   if err:self.reply(200,json.dumps({"error":err}));return
+   r=generate_epin(uid,code,amount,qty)
+   if r.get("message"):add_history(uid,"Airtime PIN","{} ₦{:,} x {}".format(NETWORKS.get(code,code),amount,qty),amount*qty)
    self.reply(200,json.dumps(r))
-  elif p=="/api/resetpin/request":sendcode(u);self.reply(200,json.dumps({"message":"Code sent to Telegram."}))
-  elif p=="/api/resetpin":
-   if not checkcode(u,b.get("code","")):self.reply(200,json.dumps({"error":"Wrong or expired code."}))
-   elif str(b.get("new_pin",""))!=str(b.get("confirm_pin","")) or len(str(b.get("new_pin","")))!=4:self.reply(200,json.dumps({"error":"PIN did not match."}))
-   else:setpin(u,str(b["new_pin"]));DB["reset_codes"].pop(u,None);save();self.reply(200,json.dumps({"message":"PIN reset successful"}))
-  elif p=="/api/topup":
-   amt=int(b.get("amount") or 0);r=topup(u,amt) if amt>=100 else None
-   self.reply(200,json.dumps(r or {"error":"Enter amount from ₦100"}))
-  elif p=="/api/airtime":
-   n=str(b.get("network",""));phone=str(b.get("phone",""));amt=int(b.get("amount") or 0)
-   if n not in NETWORKS or len(phone)!=11 or amt<50:self.reply(200,json.dumps({"error":"Check network, phone and amount"}));return
-   e=apppin(u,b.get("pin"))
-   if e:self.reply(200,json.dumps({"error":e}));return
-   r=buy_airtime(u,n,phone,amt)
-   if r.get("message"):add_history(u,"Buy Airtime","{} ₦{:,} to {}".format(NETWORKS[n],amt,phone),amt)
+  elif self.path=="/api/resetpin/request":
+   send_reset_code(uid);self.reply(200,json.dumps({"message":"Code sent to your Telegram bot chat. Enter it here within 5 minutes."}))
+  elif self.path=="/api/resetpin":
+   code=str(body.get("code") or "");new=str(body.get("new_pin") or "");confirm=str(body.get("confirm_pin") or "")
+   if not check_reset_code(uid,code):self.reply(200,json.dumps({"error":"Wrong or expired code. Tap Send Code again."}))
+   elif not(new.isdigit() and len(new)==4):self.reply(200,json.dumps({"error":"New PIN must be 4 numbers"}))
+   elif new!=confirm:self.reply(200,json.dumps({"error":"PIN did not match. Reset cancelled."}))
+   else:set_pin(uid,new);clear_reset_code(uid);self.reply(200,json.dumps({"message":"PIN reset successful"}))
+  elif self.path=="/api/banks":self.reply(200,json.dumps({"banks":get_banks()}))
+  elif self.path=="/api/resolve":
+   name=resolve_account(str(body.get("bank_code","")),str(body.get("account_number","")))
+   self.reply(200,json.dumps({"account_name":name,"error":"" if name else "Account not found"}))
+  elif self.path=="/api/withdraw":self.reply(200,json.dumps({"error":"Withdraw to bank is coming soon"}))
+  elif self.path=="/api/topup":
+   amount=int(body.get("amount") or 0)
+   if amount<100:self.reply(400,json.dumps({"error":"Enter amount from ₦100 upward"}));return
+   info=start_topup(uid,amount);self.reply(200,json.dumps(info if info else {"error":"Top-up failed"}))
+  elif self.path=="/api/airtime":
+   code=str(body.get("network",""));phone=str(body.get("phone","")).strip();amount=int(body.get("amount") or 0)
+   if code not in NETWORKS or not(phone.isdigit() and len(phone)==11) or amount<50:self.reply(200,json.dumps({"error":"Enter network, correct phone, amount from ₦50"}));return
+   err=app_pin(uid,body.get("pin"))
+   if err:self.reply(200,json.dumps({"error":err}));return
+   r=buy_airtime(uid,code,phone,amount)
+   if r.get("message"):add_history(uid,"Buy Airtime","{} ₦{:,} to {}".format(NETWORKS[code],amount,phone),amount)
    self.reply(200,json.dumps(r))
-  elif p=="/api/plans":self.reply(200,json.dumps({"plans":[{"code":x["code"],"name":x.get("name","Data"),"price":x["price"]} for x in plans_for(str(b.get("network","01")))[:50]]}))
-  elif p=="/api/data":
-   n=str(b.get("network",""));phone=str(b.get("phone",""));plan=str(b.get("plan",""))
-   if n not in NETWORKS or len(phone)!=11 or not plan:self.reply(200,json.dumps({"error":"Choose plan and check phone"}));return
-   e=apppin(u,b.get("pin"))
-   if e:self.reply(200,json.dumps({"error":e}));return
-   r=buy_data(u,n,plan,phone)
-   if r.get("message"):add_history(u,"Buy Data","Data to "+phone,dprice(plan))
+  elif self.path=="/api/plans":
+   code=str(body.get("network","01"));plans=[]
+   for p in plans_for(code)[:50]:plans.append({"code":p["code"],"name":short_plan(p),"price":p["price"],"network":p["network"]})
+   self.reply(200,json.dumps({"plans":plans,"error":"" if plans else "No data plans right now"}))
+  elif self.path=="/api/data":
+   code=str(body.get("network",""));phone=str(body.get("phone","")).strip();plan=str(body.get("plan",""))
+   if code not in NETWORKS or not plan or not(phone.isdigit() and len(phone)==11):self.reply(200,json.dumps({"error":"Choose plan and enter correct phone"}));return
+   err=app_pin(uid,body.get("pin"))
+   if err:self.reply(200,json.dumps({"error":err}));return
+   r=buy_data(uid,code,plan,phone)
+   if r.get("message"):add_history(uid,"Buy Data","Data to "+phone,data_price(plan))
    self.reply(200,json.dumps(r))
   else:self.reply(404,json.dumps({"error":"Not found"}))
- def log_message(self,*a):pass
+ def log_message(self,*args):pass
 if __name__=="__main__":
+ print("Bills World starting",flush=True)
  threading.Thread(target=poll,daemon=True).start()
- HTTPServer(("0.0.0.0",int(os.environ.get("PORT",10000))),H).serve_forever()
+ HTTPServer(("0.0.0.0",int(os.environ.get("PORT",10000))),Handler).serve_forever()
