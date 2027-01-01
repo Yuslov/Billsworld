@@ -217,9 +217,9 @@ def handle_callback(cb):
   if not plans:edit(chat,mid,"No data plans right now.",BACK_DATA);return
   b=[[{"text":short_plan(p),"callback_data":"plan:{}:{}:{}".format(code,p["code"],p["price"])}] for p in plans]
   b.append(BACK_DATA[0]);edit(chat,mid,"Choose "+NETWORKS[code]+" data plan:",b)
-elif data=="betting":
+ elif data=="betting":
   send(chat,"🎰 Betting Funding\nTap Open Bills World App, then tap Betting.")
-elif data.startswith("plan:"):
+ elif data.startswith("plan:"):
   parts=data.split(":");code=parts[1];plan_code=parts[2]
   fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
   if not fresh:edit(chat,mid,"Plan no longer available.",BACK_DATA);return
@@ -313,8 +313,9 @@ class Handler(BaseHTTPRequestHandler):
       add_balance(uid,betting_total(amount));self.reply(200,json.dumps({"error":"Funding failed. Money refunded to wallet."}))
      else:
       add_history(uid,"Betting","{} ₦{:,} to {}".format(str(body.get("company_name","Betting"))[:40],amount,customer),amount)
-      self.reply(200,json.dumps({"message":"Processing. Do not fund again yet." if status=="pending" else "Betting funded ₦{:,}. Charge ₦{:,}.".format(amount,betting_charge(amount))}))elif self.path=="/api/history":
-     elif self.path=="/api/history":rows=[]
+      self.reply(200,json.dumps({"message":"Processing. Do not fund again yet." if status=="pending" else "Betting funded ₦{:,}. Charge ₦{:,}.".format(amount,betting_charge(amount))}))
+  elif self.path=="/api/history":
+   rows=[]
    for r in get_history(uid):
     rows.append({"when":time.strftime("%d %b %Y %H:%M",time.gmtime(int(r.get("time",0))+3600)),"kind":r.get("kind",""),"detail":clean_msg(r.get("detail","")),"amount":int(r.get("amount",0)),"balance":int(r.get("balance",0))})
    self.reply(200,json.dumps({"rows":rows}))
