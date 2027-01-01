@@ -1,4 +1,4 @@
-import os, json, requests
+import os, json, time, requests
 
 # Bills World wallet storage - DO NOT DELETE THIS FILE
 # Balances live in Upstash, separate from bot code updates.
@@ -26,8 +26,9 @@ def _load():
         d.setdefault("pin_bal", {})
         d.setdefault("used", [])
         d.setdefault("pending", {})
+        d.setdefault("history", {})
         return d
-    return {"bal": {}, "pin_bal": {}, "used": [], "pending": {}}
+    return {"bal": {}, "pin_bal": {}, "used": [], "pending": {}, "history": {}}
 
 try:
     DB = _load()
@@ -52,7 +53,6 @@ def add_balance(uid, amount):
     return bal(uid)
 
 def deduct_balance(uid, amount):
-    # Main Wallet only. Used for Airtime PIN generation and withdrawal.
     if bal(uid) < int(amount):
         return False
     DB["bal"][str(uid)] = bal(uid) - int(amount)
@@ -71,8 +71,6 @@ def total_bal(uid):
     return bal(uid) + pin_bal(uid)
 
 def deduct_spend(uid, amount):
-    # For Buy Airtime and Buy Data only.
-    # PIN Balance first, then Main Wallet.
     amount = int(amount)
     if total_bal(uid) < amount:
         return None
@@ -86,7 +84,6 @@ def deduct_spend(uid, amount):
     return {"from_pin": from_pin, "from_main": from_main}
 
 def refund_spend(uid, split):
-    # Refund exactly where money came from.
     if not split:
         return
     if split.get("from_pin"):
@@ -94,3 +91,21 @@ def refund_spend(uid, split):
     if split.get("from_main"):
         DB["bal"][str(uid)] = bal(uid) + int(split["from_main"])
     save()
+
+def add_history(uid, kind, detail, amount):
+    # Never store full recharge PIN in history.
+    item = {
+        "time": int(time.time()),
+        "kind": str(kind),
+        "detail": str(detail)[:160],
+        "amount": int(amount),
+        "balance": bal(uid),
+    }
+    rows = DB.setdefault("history", {}).setdefault(str(uid), [])
+    rows.insert(0, item)
+    del rows[50:]
+    save()
+    return item
+
+def get_history(uid):
+    return DB.setdefault("history", {}).get(str(uid), [])[:20]
