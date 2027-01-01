@@ -1,180 +1,108 @@
-import os
-import re
-import time
-import uuid
-import requests
+import os,time,uuid,requests
 
-VTU_USER_ID = os.environ.get("VTU_USER_ID", "").strip()
-VTU_API_KEY = os.environ.get("VTU_API_KEY", "").strip()
+CK="https://www.nellobytesystems.com"
+USER_ID=(os.environ.get("VTU_USER_ID") or os.environ.get("CLUBKONNECT_USER_ID") or os.environ.get("NELLOBYTE_USER_ID") or os.environ.get("CK_USER_ID") or "")
+API_KEY=(os.environ.get("VTU_API_KEY") or os.environ.get("CLUBKONNECT_API_KEY") or os.environ.get("NELLOBYTE_API_KEY") or os.environ.get("CK_API_KEY") or "")
+CHARGE=200
+_cache={"t":0,"packages":[]}
 
-BASE = "https://www.nellobytesystems.com"
-EXAM_CHARGE = 200
-
-_cache = {"time": 0, "packages": []}
-
-def exam_charge():
-    return EXAM_CHARGE
+def exam_charge(price=0):
+ return CHARGE
 
 def exam_total(price):
-    return int(price) + EXAM_CHARGE
+ return int(price)+CHARGE
 
-def _get(path, params, with_key=True):
-    data = {"UserID": VTU_USER_ID}
-    if with_key:
-        data["APIKey"] = VTU_API_KEY
-    data.update(params)
-    r = requests.get(BASE + path, params=data, timeout=30)
-    return r.json()
+def _price(value):
+ try:
+  return int(float(str(value).replace(",","").replace("₦","").strip()))
+ except Exception:
+  return 0
 
-def _money(value):
-    try:
-        return int(float(str(value).replace(",", "").replace("₦", "").replace("NGN", "").strip()))
-    except Exception:
-        return 0
-
-def _walk(obj):
-    found = []
-
-    if isinstance(obj, dict):
-        keys = {str(k).lower().replace(" ", "_"): k for k in obj.keys()}
-
-        code = ""
-        for key in ("examtype", "exam_type", "package_code", "product_code", "packagecode", "code", "package_id", "id"):
-            if key in keys and obj[keys[key]]:
-                code = str(obj[keys[key]]).strip()
-                break
-
-        name = ""
-        for key in ("package_name", "product_name", "packagename", "name", "description", "package", "title", "exam_name"):
-            if key in keys and obj[keys[key]]:
-                name = str(obj[keys[key]]).strip()
-                break
-
-        if not code and "package" in keys:
-            code = str(obj[keys["package"]]).strip()
-
-        price = 0
-        for key in ("price", "amount", "package_price", "package_amount", "selling_price", "cost", "value", "rate"):
-            if key in keys:
-                price = _money(obj[keys[key]])
-                if price:
-                    break
-
-        if not price and name:
-            match = re.search(r"([0-9][0-9,]{2,})\s*$", name)
-            if match:
-                price = _money(match.group(1))
-
-        if code and name and price:
-            found.append({"code": code, "name": name, "price": price})
-
-        for key, value in obj.items():
-            if isinstance(value, str):
-                match = re.search(r"([0-9][0-9,]{2,})\s*$", value)
-                if match and len(str(key)) > 2:
-                    found.append({
-                        "code": str(key).strip(),
-                        "name": value.strip(),
-                        "price": _money(match.group(1)),
-                    })
-            found.extend(_walk(value))
-
-    elif isinstance(obj, list):
-        for item in obj:
-            found.extend(_walk(item))
-
-    return found
+def _find(obj,parent_key=""):
+ found=[]
+ if isinstance(obj,dict):
+  low={str(k).lower():k for k in obj}
+  def get(names):
+   for n in names:
+    if n in low:
+     return obj[low[n]]
+   return None
+  price=_price(get(["price","amount","cost","selling_price","sellingprice","amountcharged"]))
+  code=get(["examtype","exam_type","product_code","productcode","package_code","code","id","type"])
+  name=get(["product_name","productname","package_name","name","description","title","ordertype"])
+  if price>0 and (code or parent_key):
+   code=str(code or parent_key).strip()
+   name=str(name or code).strip()
+   if code and code.lower() not in ("price","amount","cost"):
+    found.append({"code":code,"name":name,"price":price})
+  for k,v in obj.items():
+   found+=_find(v,str(k))
+ elif isinstance(obj,list):
+  for item in obj:
+   found+=_find(item,parent_key)
+ return found
 
 def get_exam_packages(force=False):
-    now = int(time.time())
+ if not force and _cache["packages"] and time.time()-_cache["t"]<300:
+  return _cache["packages"]
+ if not USER_ID:
+  print("exams: VTU_USER_ID missing",flush=True)
+  return []
+ urls=[
+  ("APIWAECPackagesV2.asp",{"UserID":USER_ID}),
+  ("APIWAECPackagesV2.asp",{"UserID":USER_ID,"APIKey":API_KEY}),
+  ("APIWAECPackagesV1.asp",{"UserID":USER_ID}),
+ ]
+ for endpoint,params in urls:
+  try:
+   r=requests.get(CK+"/"+endpoint,params=params,timeout=25)
+   print("exams packages",endpoint,r.status_code,r.text[:300],flush=True)
+   data=r.json()
+   packages=_find(data)
+   unique={}
+   for p in packages:
+    unique[p["code"].lower()]=p
+   packages=sorted(unique.values(),key=lambda x:x["price"])
+   if packages:
+    _cache["packages"]=packages
+    _cache["t"]=time.time()
+    return packages
+  except Exception as e:
+   print("exams packages error",endpoint,type(e).__name__,flush=True)
+ return []
 
-    if not force and _cache["packages"] and now - _cache["time"] < 600:
-        return _cache["packages"]
+def find_exam_package(code):
+ code=str(code or "").strip().lower()
+ for p in get_exam_packages():
+  if p["code"].lower()==code:
+   return p
+ for p in get_exam_packages(force=True):
+  if p["code"].lower()==code:
+   return p
+ return None
 
-    packages = []
-    for with_key in (False, True):
-        try:
-            result = _get("/APIWAECPackagesV2.asp", {}, with_key=with_key)
-            packages = _walk(result)
-        except Exception:
-            packages = []
-        if packages:
-            break
-
-    clean = []
-    seen = set()
-    for p in packages:
-        if p["code"] not in seen:
-            seen.add(p["code"])
-            clean.append(p)
-
-    if clean:
-        _cache["time"] = now
-        _cache["packages"] = clean
-
-    return clean
-
-def find_exam_package(package_code):
-    for p in get_exam_packages(force=True):
-        if str(p["code"]) == str(package_code):
-            return p
-    return None
-
-def _details_from(result):
-    for key in ("carddetails", "card_details", "details", "pin", "serialno", "serial_no"):
-        value = str(result.get(key) or "").strip()
-        if value:
-            return value
-    return ""
-
-def _status_from(result):
-    return str(
-        result.get("status")
-        or result.get("orderstatus")
-        or result.get("order_status")
-        or ""
-    ).upper()
-
-def buy_exam_pin(package_code, phone):
-    phone = re.sub(r"\D", "", str(phone or ""))
-    request_id = "BW" + uuid.uuid4().hex[:18]
-
-    try:
-        result = _get("/APIWAECV1.asp", {
-            "ExamType": package_code,
-            "PhoneNo": phone,
-            "RequestID": request_id,
-        })
-    except Exception:
-        return "pending", "", "Processing. Do not pay again yet."
-
-    status = _status_from(result)
-    details = _details_from(result)
-
-    for _ in range(4):
-        if details or status in ("ORDER_COMPLETED", "COMPLETED", "SUCCESS", "SUCCESSFUL"):
-            break
-        if status not in ("ORDER_RECEIVED", "ORDER_PROCESSING", "ORDER_PENDING", "ORDER_ONHOLD", "PROCESSING", "PENDING"):
-            break
-        time.sleep(5)
-        try:
-            result = _get("/APIQueryV1.asp", {"RequestID": request_id})
-            status = _status_from(result) or status
-            details = _details_from(result) or details
-        except Exception:
-            pass
-
-    if status in ("ORDER_COMPLETED", "COMPLETED", "SUCCESS", "SUCCESSFUL"):
-        return "success", details, status
-
-    if status in (
-        "ORDER_RECEIVED",
-        "ORDER_PROCESSING",
-        "ORDER_PENDING",
-        "ORDER_ONHOLD",
-        "PROCESSING",
-        "PENDING",
-    ):
-        return "pending", details, status
-
-    return "failed", "", status or "FAILED"
+def buy_exam_pin(package_code,phone):
+ if not USER_ID or not API_KEY:
+  return "failed","","Missing VTU credentials"
+ params={
+  "UserID":USER_ID,
+  "APIKey":API_KEY,
+  "ExamType":str(package_code),
+  "PhoneNo":str(phone),
+  "RequestID":"BW"+uuid.uuid4().hex[:18],
+  "CallBackURL":"https://example.com/callback",
+ }
+ try:
+  r=requests.get(CK+"/APIWAECV1.asp",params=params,timeout=40)
+  print("exams buy",r.status_code,r.text[:500],flush=True)
+  result=r.json()
+ except Exception as e:
+  print("exams buy error",type(e).__name__,flush=True)
+  return "pending","","Network error after sending request"
+ status=str(result.get("status") or result.get("orderstatus") or "").upper()
+ details=str(result.get("carddetails") or result.get("card_details") or result.get("details") or result.get("pin") or "").strip()
+ if "ORDER_COMPLETED" in status:
+  return "completed",details,result
+ if status in ("ORDER_RECEIVED","ORDER_PENDING","ORDER_PROCESSING","ORDER_ONHOLD") or "RECEIVED" in status or "PENDING" in status or "PROCESSING" in status:
+  return "pending",details,result
+ return "failed",details,result
