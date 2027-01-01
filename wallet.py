@@ -23,17 +23,18 @@ def _load():
     if raw:
         d = json.loads(raw)
         d.setdefault("bal", {})
+        d.setdefault("pin_bal", {})
         d.setdefault("used", [])
         d.setdefault("pending", {})
         return d
-    return {"bal": {}, "used": [], "pending": {}}
+    return {"bal": {}, "pin_bal": {}, "used": [], "pending": {}}
 
 try:
     DB = _load()
     DB_OK = True
     print("Upstash DB load ok: True", flush=True)
 except Exception as e:
-    DB = {"bal": {}, "used": [], "pending": {}}
+    DB = {"bal": {}, "pin_bal": {}, "used": [], "pending": {}}
     DB_OK = False
     print("Upstash DB load ok: False", type(e).__name__, flush=True)
 
@@ -51,8 +52,45 @@ def add_balance(uid, amount):
     return bal(uid)
 
 def deduct_balance(uid, amount):
+    # Main Wallet only. Used for Airtime PIN generation and withdrawal.
     if bal(uid) < int(amount):
         return False
     DB["bal"][str(uid)] = bal(uid) - int(amount)
     save()
     return True
+
+def pin_bal(uid):
+    return DB.setdefault("pin_bal", {}).get(str(uid), 0)
+
+def add_pin_balance(uid, amount):
+    DB.setdefault("pin_bal", {})[str(uid)] = pin_bal(uid) + int(amount)
+    save()
+    return pin_bal(uid)
+
+def total_bal(uid):
+    return bal(uid) + pin_bal(uid)
+
+def deduct_spend(uid, amount):
+    # For Buy Airtime and Buy Data only.
+    # PIN Balance first, then Main Wallet.
+    amount = int(amount)
+    if total_bal(uid) < amount:
+        return None
+    from_pin = min(pin_bal(uid), amount)
+    from_main = amount - from_pin
+    if from_pin:
+        DB.setdefault("pin_bal", {})[str(uid)] = pin_bal(uid) - from_pin
+    if from_main:
+        DB["bal"][str(uid)] = bal(uid) - from_main
+    save()
+    return {"from_pin": from_pin, "from_main": from_main}
+
+def refund_spend(uid, split):
+    # Refund exactly where money came from.
+    if not split:
+        return
+    if split.get("from_pin"):
+        DB.setdefault("pin_bal", {})[str(uid)] = pin_bal(uid) + int(split["from_pin"])
+    if split.get("from_main"):
+        DB["bal"][str(uid)] = bal(uid) + int(split["from_main"])
+    save()
