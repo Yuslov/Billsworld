@@ -15,8 +15,8 @@ def _headers():
     }
 
 def betting_charge(amount):
-    """Rule: below 1000 = 50, 1000 and above = 100."""
-    return 50 if int(amount) < 1000 else 100
+    """Rule: below 1000 = 20, 1000 and above = 50."""
+    return 20 if int(amount) < 1000 else 50
 
 def betting_total(amount):
     amount = int(amount)
