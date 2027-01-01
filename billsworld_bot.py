@@ -111,7 +111,7 @@ def edit(chat,mid,text,buttons=None):
  r=requests.post(TG+"/editMessageText",json=d,timeout=15)
  if not r.ok and "message to edit not found" in r.text.lower():send(chat,text,buttons)
 def app_url(hash_part=""):
- return PUBLIC_URL+"/app?v=4"+hash_part
+ return PUBLIC_URL+"/app?v=5"+hash_part
 def menu_buttons(shown=False):
  rows=[]
  if PUBLIC_URL:rows.append([{"text":"Open Bills World App","web_app":{"url":app_url()}}])
@@ -160,6 +160,18 @@ APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport c
 .top{display:flex;justify-content:space-between;align-items:flex-start}h1{font-size:30px;margin:6px 0}
 .sub{color:#9fd8b4;min-height:22px;transition:opacity .35s ease}
 .gear{width:42px;height:42px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0;color:#fff}
+.worldwrap{position:relative;width:92px;height:92px;margin:2px auto 0;pointer-events:none}
+.world{position:absolute;left:50%;top:50%;font-size:54px;transform:translate(-50%,-50%);animation:worldspin 9s linear infinite}
+.orbit{position:absolute;inset:0;animation:orbit 5s linear infinite}
+.crown{position:absolute;left:50%;top:-4px;font-size:26px;transform:translateX(-50%);animation:crownroll 5s linear infinite}
+.target{position:absolute;right:-8px;bottom:2px;font-size:24px;animation:targetpulse 1.6s ease-in-out infinite}
+.floatsign{position:absolute;font-size:18px;animation:floaty 2.8s ease-in-out infinite}
+.sign1{left:-10px;top:8px}.sign2{right:-12px;top:16px;animation-delay:.5s}.sign3{left:-6px;bottom:0;animation-delay:1s}.sign4{right:8px;bottom:-8px;animation-delay:1.4s}
+@keyframes worldspin{from{transform:translate(-50%,-50%) rotate(0deg)}to{transform:translate(-50%,-50%) rotate(360deg)}}
+@keyframes orbit{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes crownroll{from{transform:translateX(-50%) rotate(0deg)}to{transform:translateX(-50%) rotate(-360deg)}}
+@keyframes targetpulse{0%,100%{transform:scale(1)}50%{transform:scale(1.28) rotate(12deg)}}
+@keyframes floaty{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
 .card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}
 .balrow{display:flex;justify-content:space-between;align-items:center}.bal{font-size:38px;font-weight:800;color:#fff}
 .eye{width:46px;height:46px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0;color:#fff}
@@ -183,12 +195,13 @@ input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;
 .banner h3{margin:0 0 8px;font-size:24px}
 .benefit{border:1px solid #1d5c38;border-radius:16px;padding:14px;margin:10px 0;background:#0e2417}
 .locked{opacity:.65;cursor:pointer}
-.locked:after{content:'Tap to top up and unlock ›';display:block;margin-top:10px;color:#ffd700;font-weight:700}
+.locked:after{content:'Tap to see what you need ›';display:block;margin-top:10px;color:#ffd700;font-weight:700}
 .topupmsg{color:#ffd700;font-weight:700}
 </style></head><body>
 <div class=top><div><h1>Bills World</h1><div class=sub id=sub>Airtime in seconds ⚡</div></div><button class=gear id=gearBtn aria-label=Settings>⚙</button></div>
+<div class=worldwrap><div class=world>🌍</div><div class=orbit><div class=crown>👑</div></div><div class=target>🎯</div><div class='floatsign sign1'>⚡</div><div class='floatsign sign2'>📶</div><div class='floatsign sign3'>🎰</div><div class='floatsign sign4'>💡</div></div>
 <div class=card>Wallet balance<div class=balrow><div class=bal id=bal>₦****</div><button class=eye id=eye aria-label='Show balance'>👁</button></div></div>
-<div class=prestige id=prestigeCard><div>👑 Bills World Prestige</div><h2 id=plevel>Loading level...</h2><div id=pspent>Completed trades: ₦0</div><div class=bar><div class=fill id=pfill></div></div><div id=pnext>Trade to level up</div><div class=levels id=plevels></div><button id=prestigeTopupBtn>💰 Top Up to Level Up</button></div>
+<div class=prestige id=prestigeCard><div>👑 Bills World Prestige</div><h2 id=plevel>Loading level...</h2><div id=pspent>Completed trades: ₦0</div><div class=bar><div class=fill id=pfill></div></div><div id=pnext>Trade to level up</div><div class=levels id=plevels></div><button id=prestigeBtn>Explore Benefits ›</button></div>
 <div class=promo>
 <div class=banner data-open=dat><h3>Huge data deals</h3><div>Small money, fast delivery. Tap to buy data.</div></div>
 <div class=banner data-open=pin><h3>Airtime PIN</h3><div>Generate code to load later or sell.</div></div>
@@ -203,14 +216,14 @@ input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;
 <div class=tile data-open=exam>🎓 Exam PINs<small>WAEC PIN delivered here</small></div>
 <div class=tile data-open=pin>Airtime PIN<small>Generate code to sell or load</small></div>
 <div class=tile data-open=hist>Transactions<small>See your history</small></div>
-<div class=tile data-open=prestige>👑 Prestige<small>Tap to top up and level up</small></div>
+<div class=tile data-open=prestige>👑 Prestige<small>See your level and benefits</small></div>
 <div class=tile id=gamesTile>🎮 Games<small>Play and win, coming soon</small></div>
 <div class=tile id=eventsTile>🎟️ Events<small>Tickets, coming soon</small></div>
 <div class=tile id=flightsTile>✈️ Flights<small>Book trips, coming soon</small></div>
 </div>
-<div class='card hidden' id=prestige><h3>👑 Prestige Level Benefits</h3><p class=msg>Rewards are reviewed only after you complete a level through successful trades.</p><div id=benefits>Loading...</div><button id=prestigeTopupBtn2>💰 Top Up to Level Up</button></div>
-<div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=airBtn>Buy Airtime Now</button><p class=msg id=amsg></p></div>
-<div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=dataBtn>Buy Data Now</button><p class=msg id=dmsg></p></div>
+<div class='card hidden' id=prestige><h3>👑 Prestige Level Benefits</h3><p class=msg>Rewards are reviewed only after you complete a level through successful trades.</p><p class=msg id=prestigeMsg></p><div id=benefits>Loading...</div><button id=prestigeTopupBtn>Top Up Wallet</button></div>
+<div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>【entity-Airtel¦canonical_name=Airtel】</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=airBtn>Buy Airtime Now</button><p class=msg id=amsg></p></div>
+<div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>【entity-Airtel¦canonical_name=Airtel】</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=dataBtn>Buy Data Now</button><p class=msg id=dmsg></p></div>
 <div class='card hidden' id=bet><h3>🎰 Betting Funding</h3><p class=msg>Below ₦1,000 charge ₦20. ₦1,000 and above charge ₦50.</p><select id=bcomp><option>Loading companies...</option></select><input id=bcust placeholder='Customer ID'><button id=bverifyBtn>Verify Customer</button><p class=msg id=bname></p><input id=bamt type=number placeholder=Amount><p class=msg id=btotal></p><input id=bpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=bbtn>Fund Account</button><p class=msg id=bmsg></p></div>
 <div class='card hidden' id=cable><h3>📺 Cable TV</h3><p class=msg>Charge is ₦50. Verify Smartcard / IUC before paying.</p><select id=cprov><option>Loading...</option></select><input id=ccard type=tel placeholder='Smartcard / IUC number'><button id=cverifyBtn>Verify Customer</button><p class=msg id=cname></p><select id=cpack><option>Loading packages...</option></select><p class=msg id=ctotal></p><input id=cphone type=tel placeholder='Phone number'><input id=cpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=cbtn>Pay Cable TV</button><p class=msg id=cmsg></p></div>
 <div class='card hidden' id=elec><h3>💡 Electricity</h3><p class=msg>Charge is ₦50. Minimum amount ₦500. Verify meter before paying.</p><select id=ecomp><option>Loading companies...</option></select><select id=etype><option value=01>Prepaid</option><option value=02>Postpaid</option></select><input id=emeter type=tel placeholder='Meter number'><button id=everifyBtn>Verify Meter</button><p class=msg id=ename></p><input id=eamt type=number placeholder=Amount><p class=msg id=etotal></p><input id=ephone type=tel placeholder='Phone number'><input id=epin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=ebtn>Pay Electricity</button><div id=etoken></div><p class=msg id=emsg></p></div>
@@ -246,14 +259,11 @@ function api(p,d){
  return fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(function(r){return r.json()});
 }
 function moneyNum(text){var m=String(text||'').replace(/,/g,'').match(/₦(\\d+)/);return m?Number(m[1]):0}
-function goTopup(need,label){
+function goTopup(){
  var card=el('topupcard');
  if(card)card.scrollIntoView({behavior:'smooth',block:'start'});
- if(need>0){el('amt').value=need;el('msg').innerHTML='<span class=topupmsg>Top up ₦'+need.toLocaleString()+' more'+(label?' to reach '+label:'')+' 👑</span>'}
- else{el('msg').innerHTML='<span class=topupmsg>Top up your wallet to level up 👑</span>'}
- setTimeout(function(){el('amt').focus()},600);
+ el('msg').innerHTML='<span class=topupmsg>Enter any amount you want 👑</span>';
 }
-function prestigeNeed(){return moneyNum(el('pnext').innerText)}
 function bindLocked(){
  var spent=moneyNum(el('pspent').innerText);
  document.querySelectorAll('.benefit.locked').forEach(function(card){
@@ -261,7 +271,9 @@ function bindLocked(){
    var target=moneyNum(card.innerText);
    var b=card.querySelector('b');
    var label=b?b.innerText.replace(/[^A-Za-z ]/g,'').trim():'next level';
-   goTopup(Math.max(target-spent,0),label);
+   var need=Math.max(target-spent,0);
+   el('prestigeMsg').innerHTML='<span class=topupmsg>Complete ₦'+need.toLocaleString()+' more in successful trades to reach '+label+' 👑</span>';
+   el('prestigeMsg').scrollIntoView({behavior:'smooth',block:'center'});
   };
  });
 }
@@ -324,7 +336,7 @@ function genPin(){
   var text=String(d.message||d.error||'').replace(/NGN ?/g,'₦');
   var found=text.match(/\\b\\d{12,20}\\b/g)||[];
   if(found.length){
-   el('pins').innerHTML=found.map(function(p,i){
+   el('pins').innerHTML=found.map(function(p){
     return '<div class=pinbox>'+p+'</div><button data-copy-pin="'+p+'">Copy PIN</button>';
    }).join('');
    document.querySelectorAll('[data-copy-pin]').forEach(function(b){
@@ -488,8 +500,8 @@ document.querySelectorAll('[data-open]').forEach(function(item){
 el('gearBtn').onclick=function(){show('settings')};
 el('eye').onclick=function(){toggleBal()};
 el('prestigeCard').onclick=function(){show('prestige')};
-el('prestigeTopupBtn').onclick=function(e){e.stopPropagation();goTopup(prestigeNeed(),'your next level')};
-el('prestigeTopupBtn2').onclick=function(){goTopup(prestigeNeed(),'your next level')};
+el('prestigeBtn').onclick=function(e){e.stopPropagation();show('prestige')};
+el('prestigeTopupBtn').onclick=function(){goTopup()};
 el('gamesTile').onclick=function(){alert('🎮 Games coming soon')};
 el('eventsTile').onclick=function(){alert('🎟️ Events tickets coming soon')};
 el('flightsTile').onclick=function(){alert('✈️ Flights coming soon')};
@@ -592,15 +604,15 @@ def handle_callback(cb):
  elif data=="cabletv":
   state.pop(uid,None);b=[]
   if PUBLIC_URL:b.append([{"text":"📺 Open Cable TV","web_app":{"url":app_url("#cable")}}])
-  b.append(BACK_MENU[0]);edit(chat,mid,"📺 Cable TV\n\nCharge is ₦50.\n\nTap below, it will open Cable TV directly inside Bills World App.",b)
+  b.append(BACK_MENU[0]);edit(chat,mid,"📺 Cable TV\n\nCharge is ₦50. Verify Smartcard / IUC before paying.",b)
  elif data=="electricity":
   state.pop(uid,None);b=[]
   if PUBLIC_URL:b.append([{"text":"💡 Open Electricity","web_app":{"url":app_url("#elec")}}])
-  b.append(BACK_MENU[0]);edit(chat,mid,"💡 Electricity\n\nPrepaid and Postpaid. Charge is ₦50.\n\nTap below, it will open Electricity directly inside Bills World App.",b)
+  b.append(BACK_MENU[0]);edit(chat,mid,"💡 Electricity\n\nPrepaid and Postpaid. Charge is ₦50.",b)
  elif data=="exams":
   state.pop(uid,None);b=[]
   if PUBLIC_URL:b.append([{"text":"🎓 Open Exam PINs","web_app":{"url":app_url("#exam")}}])
-  b.append(BACK_MENU[0]);edit(chat,mid,"🎓 Exam PINs\n\nWAEC and other exam PINs. Charge is ₦200.\n\nTap below, it will open Exam PINs directly inside Bills World App. PIN will also be sent to this chat.",b)
+  b.append(BACK_MENU[0]);edit(chat,mid,"🎓 Exam PINs\n\nWAEC and other exam PINs. Charge is ₦200.",b)
  elif data.startswith("plan:"):
   parts=data.split(":");code=parts[1];plan_code=parts[2]
   fresh=[p for p in get_plans(force=True) if p["code"]==plan_code]
