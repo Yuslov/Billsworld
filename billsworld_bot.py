@@ -110,9 +110,11 @@ def edit(chat,mid,text,buttons=None):
  if buttons:d["reply_markup"]={"inline_keyboard":buttons}
  r=requests.post(TG+"/editMessageText",json=d,timeout=15)
  if not r.ok and "message to edit not found" in r.text.lower():send(chat,text,buttons)
+def app_url(hash_part=""):
+ return PUBLIC_URL+"/app?v=4"+hash_part
 def menu_buttons(shown=False):
  rows=[]
- if PUBLIC_URL:rows.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
+ if PUBLIC_URL:rows.append([{"text":"Open Bills World App","web_app":{"url":app_url()}}])
  rows.append([{"text":"🙈 Hide Balance" if shown else "👁 Show Balance","callback_data":"hidebal" if shown else "showbal"}])
  rows+=[[{"text":"Top Up Wallet","callback_data":"topup"}],[{"text":"Buy Airtime","callback_data":"airtime"}],[{"text":"Buy Data","callback_data":"data"}],[{"text":"Airtime PIN","callback_data":"airtimepin"}],[{"text":"🎰 Betting","callback_data":"betting"}],[{"text":"📺 Cable TV","callback_data":"cabletv"}],[{"text":"💡 Electricity","callback_data":"electricity"}],[{"text":"🎓 Exam PINs","callback_data":"exams"}],[{"text":"👑 Prestige","callback_data":"prestige"}],[{"text":"Transactions","callback_data":"history"}],[{"text":"My Balance","callback_data":"balance"},{"text":"Settings","callback_data":"settings"}]]
  return rows
@@ -153,72 +155,377 @@ def valid_user(init_data):
   if not hmac.compare_digest(hmac.new(secret,check.encode(),hashlib.sha256).hexdigest(),got):return None
   return str(json.loads(pairs["user"])["id"])
  except Exception:return None
-APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}.top{display:flex;justify-content:space-between;align-items:flex-start}h1{font-size:30px;margin:6px 0}.sub{color:#9fd8b4}.gear{width:42px;height:42px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0}.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}.balrow{display:flex;justify-content:space-between;align-items:center}.bal{font-size:38px;font-weight:800}.eye{width:46px;height:46px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700}button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px}input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}.msg{color:#b9f0cc;white-space:pre-wrap;word-break:break-word}.hidden{display:none}li{margin:8px 0}small{color:#9fd8b4}.pinbox{background:#fff;color:#06110b;border-radius:12px;padding:14px;margin:8px 0;font-size:22px;font-weight:800;letter-spacing:1px;text-align:center;word-break:break-all}.hist{border-bottom:1px solid #1d5c38;padding:10px 0}.prestige{background:linear-gradient(135deg,#151515,#3a2b00);border:1px solid #d4af37;border-radius:22px;padding:18px;margin:12px 0}.prestige h2{margin:4px 0;color:#ffd700}.bar{height:12px;background:#333;border-radius:99px;overflow:hidden;margin:12px 0}.fill{height:100%;background:linear-gradient(90deg,#18b85c,#ffd700);width:0%}.levels{display:flex;justify-content:space-between;font-size:11px;color:#ccc;text-align:center}.levels b{color:#ffd700}.promo{display:flex;gap:12px;overflow-x:auto;padding:4px 0 10px}.banner{min-width:82%;border-radius:20px;padding:20px;background:linear-gradient(135deg,#0d5c2e,#18b85c)}.banner:nth-child(2){background:linear-gradient(135deg,#7a5200,#d4af37);color:#111}.banner:nth-child(3){background:linear-gradient(135deg,#123,#2563eb)}.banner h3{margin:0 0 8px;font-size:24px}.benefit{border:1px solid #1d5c38;border-radius:16px;padding:14px;margin:10px 0;background:#0e2417}.locked{opacity:.55}</style></head><body><div class=top><div><h1>Bills World</h1><div class=sub>Airtime, Data and Wallet</div></div><button class=gear onclick="show('settings')" aria-label=Settings>⚙</button></div><div class=card>Wallet balance<div class=balrow><div class=bal id=bal>₦****</div><button class=eye id=eye onclick=toggleBal() aria-label='Show balance'>👁</button></div></div><div class=prestige onclick="show('prestige')"><div>👑 Bills World Prestige</div><h2 id=plevel>Loading level...</h2><div id=pspent>Completed trades: ₦0</div><div class=bar><div class=fill id=pfill></div></div><div id=pnext>Trade to level up</div><div class=levels id=plevels></div><button>Explore Benefits ›</button></div><div class=promo><div class=banner onclick="show('dat')"><h3>Huge data deals</h3><div>Small money, fast delivery. Tap to buy data.</div></div><div class=banner onclick="show('pin')"><h3>Airtime PIN</h3><div>Generate code to load later or sell.</div></div><div class=banner onclick="show('prestige')"><h3>Level up 👑</h3><div>Complete trades, unlock Prestige benefits.</div></div></div><div class=grid><div class=tile onclick="show('air')">Buy Airtime</div><div class=tile onclick="show('dat')">Buy Data</div><div class=tile>Electricity<br><small>Coming soon</small></div><div class=tile>Cable TV<br><small>Coming soon</small></div><div class=tile onclick="show('pin')">Airtime PIN<br><small>Generate code</small></div><div class=tile onclick="show('hist')">Transactions<br><small>History</small></div><div class=tile onclick="show('prestige')">👑 Prestige<br><small>My level</small></div><div class=tile>🎮 Games<br><small>Coming soon</small></div></div><div class='card hidden' id=prestige><h3>👑 Prestige Level Benefits</h3><p class=msg>Rewards are reviewed only after you complete a level through successful trades.</p><div id=benefits>Loading...</div><button onclick="show('dat')">Trade and Level Up</button></div><div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button onclick=buyAir()>Buy Airtime Now</button><p class=msg id=amsg></p></div><div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet onchange=loadPlans()><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button onclick=buyData()>Buy Data Now</button><p class=msg id=dmsg></p></div><div class='card hidden' id=pin><h3>Airtime PIN Generator</h3><p class=msg>Generate recharge PIN code to load later or sell. Use Copy PIN button.</p><select id=pnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=pamt><option value=100>₦100</option><option value=200>₦200</option><option value=500>₦500</option><option value=1000>₦1,000</option></select><select id=pqty><option value=1>1 code</option><option value=2>2 codes</option><option value=5>5 codes</option><option value=10>10 codes</option></select><input id=ppin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=pbtn onclick=genPin()>Generate Airtime PIN</button><div id=pins></div><p class=msg id=pmsg></p></div><div class='card hidden' id=hist><h3>Transactions</h3><div id=histlist class=msg>Loading...</div></div><div class='card hidden' id=settings><h3>Settings</h3><button onclick="show('help')">Help</button><button onclick="show('reset')">Reset PIN</button></div><div class='card hidden' id=help><h3>Help</h3><ol><li>Top Up Wallet: enter amount below, tap Pay Securely.</li><li>Buy Airtime: choose network, enter phone, amount and PIN.</li><li>Buy Data: choose network and plan, enter phone and PIN.</li><li>Airtime PIN: generate code, tap Copy PIN, or use PIN sent to bot chat. Keep PIN secret.</li><li>Betting: verify Customer ID before funding.</li><li>Cable TV: verify Smartcard / IUC before paying. Charge is ₦50.</li><li>Electricity: verify meter before paying. Charge is ₦50. Prepaid token shows in app and bot chat.</li><li>Exam PINs: choose exam PIN, enter phone and PIN. Charge is ₦200. PIN shows in app and bot chat.</li><li>Prestige level rises from completed trades only.</li><li>Balance is hidden for security. Tap eye to show or hide.</li><li>Transactions: tap Transactions tile to see history.</li><li>Reset PIN: tap gear at top, Reset PIN, Send Code to Telegram.</li><li>Withdraw to bank: coming soon.</li></ol><button onclick="show('settings')">Back to Settings</button></div><div class='card hidden' id=reset><h3>Reset PIN</h3><button onclick=sendCode()>Send Code to Telegram</button><input id=rcode type=tel inputmode=numeric maxlength=6 placeholder='6-digit code from Telegram'><input id=newpin type=password inputmode=numeric maxlength=4 placeholder='New 4-digit PIN'><input id=newpin2 type=password inputmode=numeric maxlength=4 placeholder='Confirm new PIN'><button onclick=resetPin()>Reset PIN</button><button onclick="show('settings')">Back to Settings</button><p class=msg id=rmsg></p></div><div class=card><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button onclick=topup()>Pay Securely</button><p class=msg id=msg></p></div><script>const tg=Telegram.WebApp;tg.ready();tg.expand();let balVal=0,balShown=false;function renderBal(){bal.innerText=balShown?'₦'+balVal.toLocaleString():'₦****';eye.innerText=balShown?'🙈':'👁'}function toggleBal(){balShown=!balShown;renderBal()}function show(id){['air','dat','pin','hist','settings','help','reset','prestige'].forEach(x=>document.getElementById(x).classList.add('hidden'));document.getElementById(id).classList.remove('hidden');if(id=='dat')loadPlans();if(id=='hist')loadHistory();window.scrollTo(0,document.getElementById(id).offsetTop-10)}async function api(p,d){d.initData=tg.initData;let r=await fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});return r.json()}function renderPrestige(p){if(!p)return;plevel.innerText=p.icon+' You are a '+p.level+' Member';pspent.innerText='Completed trades: ₦'+Number(p.spent).toLocaleString();pfill.style.width=p.progress+'%';pnext.innerText=p.next_level?('Spend ₦'+Number(p.remaining).toLocaleString()+' more to reach '+p.next_level):'Highest level reached 👑';plevels.innerHTML=p.levels.map(l=>'<span>'+(l.unlocked?'✅':'👑')+'<br><b>'+l.name+'</b></span>').join('');benefits.innerHTML=p.levels.map(l=>'<div class="benefit '+(l.unlocked?'':'locked')+'"><b>'+l.icon+' '+l.name+'</b> '+(l.unlocked?'✅ Unlocked':'🔒 Locked')+'<br><small>Complete ₦'+Number(l.spend).toLocaleString()+' in successful trades</small><br>'+l.benefits.map(b=>'• '+b).join('<br>')+'</div>').join('')}async function load(){let d=await api('/api/me',{});balVal=Number(d.balance||0);renderBal();renderPrestige(d.prestige);return balVal}async function loadHistory(){histlist.innerText='Loading...';let d=await api('/api/history',{});if(!d.rows||!d.rows.length){histlist.innerText='No transaction yet.';return}histlist.innerHTML=d.rows.map(r=>'<div class=hist><b>'+r.kind+'</b> - ₦'+Number(r.amount).toLocaleString()+'<br>'+r.detail+'<br><small>'+r.when+' | Balance ₦****</small></div>').join('')}async function buyAir(){amsg.innerText='Processing...';let d=await api('/api/airtime',{network:anet.value,phone:aphone.value,amount:aamt.value,pin:apin.value});amsg.innerText=(d.message||d.error).replace(/NGN ?/g,'₦');apin.value='';load()}async function loadPlans(){dplan.innerHTML='<option>Loading...</option>';let d=await api('/api/plans',{network:dnet.value});if(!d.plans.length){dplan.innerHTML='<option>No plans now</option>';dmsg.innerText=d.error;return}dplan.innerHTML=d.plans.map(p=>'<option value="'+p.code+'">₦'+p.price.toLocaleString()+' - '+p.name.replace(/^₦[0-9,]+ - /,'')+'</option>').join('')}async function buyData(){dmsg.innerText='Processing...';let d=await api('/api/data',{network:dnet.value,plan:dplan.value,phone:dphone.value,pin:dpin.value});dmsg.innerText=(d.message||d.error).replace(/NGN ?/g,'₦');dpin.value='';load()}function copyPin(p){if(navigator.clipboard){navigator.clipboard.writeText(p);pmsg.innerText='PIN copied. Paste it in dial code.'}else{pmsg.innerText='Copy this PIN: '+p}}async function genPin(){pbtn.disabled=true;pins.innerHTML='';pmsg.innerText='Generating... Do not close app.';try{let d=await api('/api/airtimepin',{network:pnet.value,amount:pamt.value,quantity:pqty.value,pin:ppin.value});let text=(d.message||d.error||'').replace(/NGN ?/g,'₦');let found=text.match(/\\b\\d{12,20}\\b/g)||[];if(found.length){pins.innerHTML=found.map(p=>'<div class=pinbox>'+p+'</div><button onclick="copyPin(\\''+p+'\\')">Copy PIN</button>').join('');pmsg.innerText='PIN also sent to bot chat. Keep PIN secret.'}else{pmsg.innerText=text}}catch(e){pmsg.innerText='Network error. Check balance and bot chat before trying again.'}ppin.value='';pbtn.disabled=false;load()}async function sendCode(){rmsg.innerText='Sending code...';let d=await api('/api/resetpin/request',{});rmsg.innerText=d.message||d.error}async function resetPin(){rmsg.innerText='Processing...';let d=await api('/api/resetpin',{code:rcode.value,new_pin:newpin.value,confirm_pin:newpin2.value});rmsg.innerText=d.message||d.error;rcode.value='';newpin.value='';newpin2.value=''}function watchTopup(start,amount){msg.innerText='Waiting for payment confirmation...';let n=0;let t=setInterval(async()=>{n++;let now=await load();if(now>=start+amount){clearInterval(t);msg.innerText='Top-up successful: ₦'+amount.toLocaleString();amt.value=''}else if(n>=40){clearInterval(t);msg.innerText='If you paid, balance will update automatically.'}},3000)}async function topup(){try{msg.innerText='Preparing...';let amount=Number(amt.value);let start=await load();let d=await api('/api/topup',{amount:amount});if(!d.ref){msg.innerText=d.error||'Top-up failed';return}if(!d.public_key){msg.innerText='Payment not ready. Try again later.';return}watchTopup(start,amount);PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:()=>{msg.innerText='Payment received. Crediting automatically...'}}).openIframe()}catch(e){msg.innerText='Top-up failed. Try again.'}}load();setInterval(load,10000)</script></body></html>"""
-APP_HTML=APP_HTML.replace("<div class=tile>Electricity<br><small>Coming soon</small></div>","<div class=tile onclick=\"show('bet')\">🎰 Betting<br><small>Fund account</small></div><div class=tile onclick=\"show('elec')\">💡 Electricity<br><small>Prepaid token</small></div>")
-APP_HTML=APP_HTML.replace("<div class=tile>Cable TV<br><small>Coming soon</small></div>","<div class=tile onclick=\"show('cable')\">📺 Cable TV<br><small>Verify and pay</small></div>")
-APP_HTML=APP_HTML.replace("<div class=tile onclick=\"show('pin')\">Airtime PIN<br><small>Generate code</small></div>","<div class=tile onclick=\"show('exam')\">🎓 Exam PINs<br><small>WAEC PIN</small></div><div class=tile onclick=\"show('pin')\">Airtime PIN<br><small>Generate code</small></div>")
-BET_FORM="""<div class='card hidden' id=bet><h3>🎰 Betting Funding</h3><p class=msg>Below ₦1,000 charge ₦20. ₦1,000 and above charge ₦50.</p><select id=bcomp><option>Loading companies...</option></select><input id=bcust placeholder='Customer ID'><button onclick=verifyBet()>Verify Customer</button><p class=msg id=bname></p><input id=bamt type=number placeholder='Amount' oninput=betTotal()><p class=msg id=btotal></p><input id=bpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=bbtn onclick=fundBet()>Fund Account</button><p class=msg id=bmsg></p></div>"""
-CABLE_FORM="""<div class='card hidden' id=cable><h3>📺 Cable TV</h3><p class=msg>Charge is ₦50. Verify Smartcard / IUC before paying.</p><select id=cprov onchange=loadCablePackages()><option>Loading...</option></select><input id=ccard type=tel placeholder='Smartcard / IUC number'><button onclick=verifyCable()>Verify Customer</button><p class=msg id=cname></p><select id=cpack onchange=cableTotal()><option>Loading packages...</option></select><p class=msg id=ctotal></p><input id=cphone type=tel placeholder='Phone number'><input id=cpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=cbtn onclick=buyCable()>Pay Cable TV</button><p class=msg id=cmsg></p></div>"""
-ELEC_FORM="""<div class='card hidden' id=elec><h3>💡 Electricity</h3><p class=msg>Charge is ₦50. Minimum amount ₦500. Verify meter before paying.</p><select id=ecomp><option>Loading companies...</option></select><select id=etype><option value=01>Prepaid</option><option value=02>Postpaid</option></select><input id=emeter type=tel placeholder='Meter number'><button onclick=verifyMeter()>Verify Meter</button><p class=msg id=ename></p><input id=eamt type=number placeholder='Amount' oninput=elecTotal()><p class=msg id=etotal></p><input id=ephone type=tel placeholder='Phone number'><input id=epin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=ebtn onclick=buyElec()>Pay Electricity</button><div id=etoken></div><p class=msg id=emsg></p></div>"""
-EXAM_FORM="""<div class='card hidden' id=exam><h3>🎓 Exam PINs</h3><p class=msg>Charge is ₦200. PIN will show here and also be sent to bot chat. Keep PIN secret.</p><select id=xpack onchange=examTotal()><option>Loading exam PINs...</option></select><p class=msg id=xtotal></p><input id=xphone type=tel placeholder='Phone number'><input id=xpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=xbtn onclick=buyExam()>Buy Exam PIN</button><div id=xdetails></div><p class=msg id=xmsg></p></div>"""
-APP_HTML=APP_HTML.replace("<div class='card hidden' id=hist>",BET_FORM+CABLE_FORM+ELEC_FORM+EXAM_FORM+"<div class='card hidden' id=hist>")
-APP_HTML=APP_HTML.replace("['air','dat','pin','hist'","['air','dat','pin','bet','cable','elec','exam','hist'")
-APP_HTML=APP_HTML.replace("if(id=='hist')loadHistory();","if(id=='hist')loadHistory();if(id=='bet')loadBet();if(id=='cable')loadCable();if(id=='elec')loadElec();if(id=='exam')loadExam();")
-BET_JS="""async function loadBet(){let d=await api('/api/betting/providers',{});bcomp.innerHTML=d.providers.length?d.providers.map(p=>'<option value="'+p.code+'">'+p.name+'</option>').join(''):'<option>No companies now</option>'}
-async function verifyBet(){bname.innerText='Verifying...';let d=await api('/api/betting/verify',{company:bcomp.value,customer_id:bcust.value});bname.innerText=d.message||d.error}
-function betTotal(){let a=Number(bamt.value)||0,c=a<1000?20:50;btotal.innerText=a?('₦'+a.toLocaleString()+' + ₦'+c+' charge = ₦'+(a+c).toLocaleString()):''}
-async function fundBet(){bbtn.disabled=true;bmsg.innerText='Processing...';let d=await api('/api/betting/fund',{company:bcomp.value,company_name:bcomp.options[bcomp.selectedIndex].text,customer_id:bcust.value,amount:bamt.value,pin:bpin.value});bmsg.innerText=d.message||d.error;bpin.value='';bbtn.disabled=false;load()}
-"""
-CABLE_JS="""async function loadCable(){let d=await api('/api/cable/providers',{});cprov.innerHTML=d.providers.map(p=>'<option value="'+p.code+'">'+p.name+'</option>').join('');loadCablePackages()}
-async function loadCablePackages(){cpack.innerHTML='<option>Loading packages...</option>';ctotal.innerText='';let d=await api('/api/cable/packages',{provider:cprov.value});if(!d.packages.length){cpack.innerHTML='<option>No packages now</option>';cmsg.innerText='No packages showing now. Try again.';return}cpack.innerHTML=d.packages.map(p=>'<option value="'+p.code+'" data-price="'+p.price+'">₦'+Number(p.price).toLocaleString()+' - '+p.name+'</option>').join('');cableTotal()}
-async function verifyCable(){cname.innerText='Verifying...';let d=await api('/api/cable/verify',{provider:cprov.value,smartcard:ccard.value});cname.innerText=d.message||d.error}
-function cableTotal(){let o=cpack.options[cpack.selectedIndex];if(!o||!o.dataset.price){ctotal.innerText='';return}let a=Number(o.dataset.price);ctotal.innerText='₦'+a.toLocaleString()+' + ₦50 charge = ₦'+(a+50).toLocaleString()}
-async function buyCable(){cbtn.disabled=true;cmsg.innerText='Processing... Do not pay again.';let d=await api('/api/cable/buy',{provider:cprov.value,provider_name:cprov.options[cprov.selectedIndex].text,package:cpack.value,smartcard:ccard.value,phone:cphone.value,pin:cpin.value});cmsg.innerText=d.message||d.error;cpin.value='';cbtn.disabled=false;load()}
-"""
-ELEC_JS="""async function loadElec(){let d=await api('/api/electricity/companies',{});ecomp.innerHTML=d.companies.map(p=>'<option value="'+p.code+'">'+p.name+'</option>').join('')}
-async function verifyMeter(){ename.innerText='Verifying...';let d=await api('/api/electricity/verify',{company:ecomp.value,meter_type:etype.value,meter_no:emeter.value});ename.innerText=d.message||d.error}
-function elecTotal(){let a=Number(eamt.value)||0;etotal.innerText=a?('₦'+a.toLocaleString()+' + ₦50 charge = ₦'+(a+50).toLocaleString()):''}
-function copyToken(t){if(navigator.clipboard){navigator.clipboard.writeText(t);emsg.innerText='Token copied.'}else{emsg.innerText='Copy this token: '+t}}
-async function buyElec(){ebtn.disabled=true;etoken.innerHTML='';emsg.innerText='Processing... Do not pay again.';try{let d=await api('/api/electricity/buy',{company:ecomp.value,company_name:ecomp.options[ecomp.selectedIndex].text,meter_type:etype.value,meter_no:emeter.value,amount:eamt.value,phone:ephone.value,pin:epin.value});emsg.innerText=d.message||d.error||'';if(d.token){etoken.innerHTML='<div class=pinbox>'+d.token+'</div><button onclick="copyToken(\\''+d.token+'\\')">Copy Token</button>'}}catch(e){emsg.innerText='Network error. Check balance and bot chat before trying again.'}epin.value='';ebtn.disabled=false;load()}
-"""
-EXAM_JS="""async function loadExam(){let d=await api('/api/exam/packages',{});if(!d.packages||!d.packages.length){xpack.innerHTML='<option>No exam PINs now</option>';xmsg.innerText='No exam PINs showing now. Try again.';return}xpack.innerHTML=d.packages.map(p=>'<option value="'+p.code+'" data-price="'+p.price+'">₦'+Number(p.price).toLocaleString()+' - '+p.name+'</option>').join('');examTotal()}
-function examTotal(){let o=xpack.options[xpack.selectedIndex];if(!o||!o.dataset.price){xtotal.innerText='';return}let a=Number(o.dataset.price);xtotal.innerText='₦'+a.toLocaleString()+' + ₦200 charge = ₦'+(a+200).toLocaleString()}
-function copyExam(t){if(navigator.clipboard){navigator.clipboard.writeText(t);xmsg.innerText='Exam PIN copied.'}else{xmsg.innerText='Copy this: '+t}}
-async function buyExam(){xbtn.disabled=true;xdetails.innerHTML='';xmsg.innerText='Processing... Do not pay again.';try{let d=await api('/api/exam/buy',{package:xpack.value,phone:xphone.value,pin:xpin.value});xmsg.innerText=d.message||d.error||'';if(d.details){xdetails.innerHTML='<div class=pinbox>'+d.details+'</div><button onclick="copyExam(\\''+d.details.replace(/'/g,'')+'\\')">Copy Exam PIN</button>'}}catch(e){xmsg.innerText='Network error. Check balance and bot chat before trying again.'}xpin.value='';xbtn.disabled=false;load()}
-"""
-APP_HTML=APP_HTML.replace("load();setInterval(load,10000)",BET_JS+CABLE_JS+ELEC_JS+EXAM_JS+"if(location.hash=='#bet')show('bet');if(location.hash=='#cable')show('cable');if(location.hash=='#elec')show('elec');if(location.hash=='#exam')show('exam');load();setInterval(load,10000)")
-APP_HTML=APP_HTML.replace("</body></html>","""<style>
-@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
-@keyframes shine{0%{background-position:-200px 0}100%{background-position:200px 0}}
-.tile,.banner,.prestige,.card{animation:fadeUp .55s ease both}
-.tile:nth-child(2){animation-delay:.05s}.tile:nth-child(3){animation-delay:.1s}.tile:nth-child(4){animation-delay:.15s}.tile:nth-child(5){animation-delay:.2s}.tile:nth-child(6){animation-delay:.25s}.tile:nth-child(7){animation-delay:.3s}.tile:nth-child(8){animation-delay:.35s}.tile:nth-child(9){animation-delay:.4s}.tile:nth-child(10){animation-delay:.45s}
-.tile:active,button:active{transform:scale(.97)}
-.tile small{display:block;margin-top:6px;line-height:1.35}
-.sub{transition:opacity .35s ease,transform .35s ease;min-height:22px}
-.bal{background:linear-gradient(90deg,#fff,#9fd8b4,#fff);background-size:200px 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3s linear infinite}
-.benefit.locked{cursor:pointer}
-.benefit.locked:after{content:'Tap to top up and unlock ›';display:block;margin-top:10px;color:#ffd700;font-weight:700}
+APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>
+*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}
+.top{display:flex;justify-content:space-between;align-items:flex-start}h1{font-size:30px;margin:6px 0}
+.sub{color:#9fd8b4;min-height:22px;transition:opacity .35s ease}
+.gear{width:42px;height:42px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0;color:#fff}
+.card{background:#0d2b1a;border:1px solid #1d5c38;border-radius:20px;padding:18px;margin:12px 0}
+.balrow{display:flex;justify-content:space-between;align-items:center}.bal{font-size:38px;font-weight:800;color:#fff}
+.eye{width:46px;height:46px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0;color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{background:#0e2417;border:1px solid #1d5c38;border-radius:18px;padding:18px;text-align:center;font-weight:700;cursor:pointer}
+.tile:active,button:active{opacity:.75}
+.tile small{display:block;margin-top:6px;line-height:1.35;color:#9fd8b4;font-weight:400}
+button{width:100%;padding:16px;border:0;border-radius:14px;background:#18b85c;color:#fff;font-size:17px;font-weight:700;margin-top:10px;cursor:pointer}
+input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;margin:6px 0}
+.msg{color:#b9f0cc;white-space:pre-wrap;word-break:break-word}.hidden{display:none}li{margin:8px 0}small{color:#9fd8b4}
+.pinbox{background:#fff;color:#06110b;border-radius:12px;padding:14px;margin:8px 0;font-size:22px;font-weight:800;letter-spacing:1px;text-align:center;word-break:break-all}
+.hist{border-bottom:1px solid #1d5c38;padding:10px 0}
+.prestige{background:linear-gradient(135deg,#151515,#3a2b00);border:1px solid #d4af37;border-radius:22px;padding:18px;margin:12px 0;cursor:pointer}
+.prestige h2{margin:4px 0;color:#ffd700}.bar{height:12px;background:#333;border-radius:99px;overflow:hidden;margin:12px 0}
+.fill{height:100%;background:linear-gradient(90deg,#18b85c,#ffd700);width:0%}
+.levels{display:flex;justify-content:space-between;font-size:11px;color:#ccc;text-align:center}.levels b{color:#ffd700}
+.promo{display:flex;gap:12px;overflow-x:auto;padding:4px 0 10px}
+.banner{min-width:82%;border-radius:20px;padding:20px;background:linear-gradient(135deg,#0d5c2e,#18b85c);cursor:pointer}
+.banner:nth-child(2){background:linear-gradient(135deg,#7a5200,#d4af37);color:#111}
+.banner:nth-child(3){background:linear-gradient(135deg,#123,#2563eb)}
+.banner h3{margin:0 0 8px;font-size:24px}
+.benefit{border:1px solid #1d5c38;border-radius:16px;padding:14px;margin:10px 0;background:#0e2417}
+.locked{opacity:.65;cursor:pointer}
+.locked:after{content:'Tap to top up and unlock ›';display:block;margin-top:10px;color:#ffd700;font-weight:700}
 .topupmsg{color:#ffd700;font-weight:700}
-</style><script>
-const phrases=['Airtime in seconds ⚡','Cheap data, instant delivery 📶','Fund betting wallet fast 🎯','Pay bills without stress 🌍','Level up with Prestige 👑'];
-let phraseIndex=0;const subEl=document.querySelector('.sub');
-if(subEl){subEl.innerText=phrases[0];setInterval(()=>{subEl.style.opacity=0;subEl.style.transform='translateY(6px)';setTimeout(()=>{phraseIndex=(phraseIndex+1)%phrases.length;subEl.innerText=phrases[phraseIndex];subEl.style.opacity=1;subEl.style.transform='translateY(0)'},350)},2600)}
-const tileWords={'Buy Airtime':'Instant top-up, all networks','Buy Data':'Cheap plans, fast delivery','🎰 Betting':'Fund your betting wallet','💡 Electricity':'Get token instantly','📺 Cable TV':'DStv, GOtv, Startimes','🎓 Exam PINs':'WAEC PIN delivered here','Airtime PIN':'Generate code to sell or load','Transactions':'See your history','👑 Prestige':'Tap to top up and level up','🎮 Games':'Play and win, coming soon'};
-document.querySelectorAll('.tile').forEach(t=>{let name=t.innerText.split('\\n')[0].trim();if(tileWords[name]){let small=t.querySelector('small');if(!small){small=document.createElement('small');t.appendChild(small)}small.innerText=tileWords[name]}});
-const grid=document.querySelector('.grid');
-if(grid&&!document.getElementById('eventsTile')){grid.insertAdjacentHTML('beforeend','<div class=tile id=eventsTile>🎟️ Events<br><small>Tickets, coming soon</small></div><div class=tile id=flightsTile>✈️ Flights<br><small>Book trips, coming soon</small></div>')}
-const topupCard=[...document.querySelectorAll('.card')].find(c=>c.innerText.includes('Top Up Wallet'));
-if(topupCard)topupCard.id='topupcard';
-function moneyNum(text){let m=String(text).replace(/,/g,'').match(/₦(\\d+)/);return m?Number(m[1]):0}
-function goTopup(need,label){if(topupCard){topupCard.scrollIntoView({behavior:'smooth',block:'start'})}if(need>0){amt.value=need;msg.innerHTML='<span class=topupmsg>Top up ₦'+need.toLocaleString()+' more'+(label?' to reach '+label:'')+' 👑</span>'}else{msg.innerHTML='<span class=topupmsg>Top up your wallet to level up 👑</span>'}setTimeout(()=>amt.focus(),600)}
-function prestigeNeed(){return moneyNum(document.getElementById('pnext')?.innerText||'')}
-const prestigeBtn=document.querySelector('.prestige button');
-if(prestigeBtn){prestigeBtn.innerText='💰 Top Up to Level Up';prestigeBtn.onclick=e=>{e.stopPropagation();goTopup(prestigeNeed(),'your next level')}}
-const prestigeSection=document.getElementById('prestige');
-if(prestigeSection&&!document.getElementById('prestigeTopupBtn')){let b=document.createElement('button');b.id='prestigeTopupBtn';b.innerText='💰 Top Up to Level Up';b.onclick=()=>goTopup(prestigeNeed(),'your next level');prestigeSection.appendChild(b)}
-function bindLocked(){let spent=moneyNum(document.getElementById('pspent')?.innerText||'');document.querySelectorAll('.benefit.locked').forEach(card=>{if(card.dataset.bound)return;card.dataset.bound='1';card.onclick=()=>{let target=moneyNum(card.innerText);let label=(card.querySelector('b')?.innerText||'next level').replace(/[^A-Za-z ]/g,'').trim();goTopup(Math.max(target-spent,0),label)}})}
-setInterval(bindLocked,800);bindLocked();
-</script></body></html>""")
+</style></head><body>
+<div class=top><div><h1>Bills World</h1><div class=sub id=sub>Airtime in seconds ⚡</div></div><button class=gear id=gearBtn aria-label=Settings>⚙</button></div>
+<div class=card>Wallet balance<div class=balrow><div class=bal id=bal>₦****</div><button class=eye id=eye aria-label='Show balance'>👁</button></div></div>
+<div class=prestige id=prestigeCard><div>👑 Bills World Prestige</div><h2 id=plevel>Loading level...</h2><div id=pspent>Completed trades: ₦0</div><div class=bar><div class=fill id=pfill></div></div><div id=pnext>Trade to level up</div><div class=levels id=plevels></div><button id=prestigeTopupBtn>💰 Top Up to Level Up</button></div>
+<div class=promo>
+<div class=banner data-open=dat><h3>Huge data deals</h3><div>Small money, fast delivery. Tap to buy data.</div></div>
+<div class=banner data-open=pin><h3>Airtime PIN</h3><div>Generate code to load later or sell.</div></div>
+<div class=banner data-open=prestige><h3>Level up 👑</h3><div>Complete trades, unlock Prestige benefits.</div></div>
+</div>
+<div class=grid>
+<div class=tile data-open=air>Buy Airtime<small>Instant top-up, all networks</small></div>
+<div class=tile data-open=dat>Buy Data<small>Cheap plans, fast delivery</small></div>
+<div class=tile data-open=bet>🎰 Betting<small>Fund your betting wallet</small></div>
+<div class=tile data-open=elec>💡 Electricity<small>Get token instantly</small></div>
+<div class=tile data-open=cable>📺 Cable TV<small>【entity-DStv¦canonical_name=DStv】, GOtv, Startimes</small></div>
+<div class=tile data-open=exam>🎓 Exam PINs<small>WAEC PIN delivered here</small></div>
+<div class=tile data-open=pin>Airtime PIN<small>Generate code to sell or load</small></div>
+<div class=tile data-open=hist>Transactions<small>See your history</small></div>
+<div class=tile data-open=prestige>👑 Prestige<small>Tap to top up and level up</small></div>
+<div class=tile id=gamesTile>🎮 Games<small>Play and win, coming soon</small></div>
+<div class=tile id=eventsTile>🎟️ Events<small>Tickets, coming soon</small></div>
+<div class=tile id=flightsTile>✈️ Flights<small>Book trips, coming soon</small></div>
+</div>
+<div class='card hidden' id=prestige><h3>👑 Prestige Level Benefits</h3><p class=msg>Rewards are reviewed only after you complete a level through successful trades.</p><div id=benefits>Loading...</div><button id=prestigeTopupBtn2>💰 Top Up to Level Up</button></div>
+<div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=airBtn>Buy Airtime Now</button><p class=msg id=amsg></p></div>
+<div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=dataBtn>Buy Data Now</button><p class=msg id=dmsg></p></div>
+<div class='card hidden' id=bet><h3>🎰 Betting Funding</h3><p class=msg>Below ₦1,000 charge ₦20. ₦1,000 and above charge ₦50.</p><select id=bcomp><option>Loading companies...</option></select><input id=bcust placeholder='Customer ID'><button id=bverifyBtn>Verify Customer</button><p class=msg id=bname></p><input id=bamt type=number placeholder=Amount><p class=msg id=btotal></p><input id=bpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=bbtn>Fund Account</button><p class=msg id=bmsg></p></div>
+<div class='card hidden' id=cable><h3>📺 Cable TV</h3><p class=msg>Charge is ₦50. Verify Smartcard / IUC before paying.</p><select id=cprov><option>Loading...</option></select><input id=ccard type=tel placeholder='Smartcard / IUC number'><button id=cverifyBtn>Verify Customer</button><p class=msg id=cname></p><select id=cpack><option>Loading packages...</option></select><p class=msg id=ctotal></p><input id=cphone type=tel placeholder='Phone number'><input id=cpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=cbtn>Pay Cable TV</button><p class=msg id=cmsg></p></div>
+<div class='card hidden' id=elec><h3>💡 Electricity</h3><p class=msg>Charge is ₦50. Minimum amount ₦500. Verify meter before paying.</p><select id=ecomp><option>Loading companies...</option></select><select id=etype><option value=01>Prepaid</option><option value=02>Postpaid</option></select><input id=emeter type=tel placeholder='Meter number'><button id=everifyBtn>Verify Meter</button><p class=msg id=ename></p><input id=eamt type=number placeholder=Amount><p class=msg id=etotal></p><input id=ephone type=tel placeholder='Phone number'><input id=epin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=ebtn>Pay Electricity</button><div id=etoken></div><p class=msg id=emsg></p></div>
+<div class='card hidden' id=exam><h3>🎓 Exam PINs</h3><p class=msg>Charge is ₦200. PIN will show here and also be sent to bot chat. Keep PIN secret.</p><select id=xpack><option>Loading exam PINs...</option></select><p class=msg id=xtotal></p><input id=xphone type=tel placeholder='Phone number'><input id=xpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=xbtn>Buy Exam PIN</button><div id=xdetails></div><p class=msg id=xmsg></p></div>
+<div class='card hidden' id=pin><h3>Airtime PIN Generator</h3><p class=msg>Generate recharge PIN code to load later or sell. Use Copy PIN button.</p><select id=pnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=pamt><option value=100>₦100</option><option value=200>₦200</option><option value=500>₦500</option><option value=1000>₦1,000</option></select><select id=pqty><option value=1>1 code</option><option value=2>2 codes</option><option value=5>5 codes</option><option value=10>10 codes</option></select><input id=ppin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=pbtn>Generate Airtime PIN</button><div id=pins></div><p class=msg id=pmsg></p></div>
+<div class='card hidden' id=hist><h3>Transactions</h3><div id=histlist class=msg>Loading...</div></div>
+<div class='card hidden' id=settings><h3>Settings</h3><button data-open=help>Help</button><button data-open=reset>Reset PIN</button></div>
+<div class='card hidden' id=help><h3>Help</h3><ol><li>Top Up Wallet: enter amount below, tap Pay Securely.</li><li>Buy Airtime: choose network, enter phone, amount and PIN.</li><li>Buy Data: choose network and plan, enter phone and PIN.</li><li>Airtime PIN: generate code, tap Copy PIN, or use PIN sent to bot chat. Keep PIN secret.</li><li>Betting: verify Customer ID before funding.</li><li>Cable TV: verify Smartcard / IUC before paying. Charge is ₦50.</li><li>Electricity: verify meter before paying. Charge is ₦50. Prepaid token shows in app and bot chat.</li><li>Exam PINs: choose exam PIN, enter phone and PIN. Charge is ₦200. PIN shows in app and bot chat.</li><li>Prestige level rises from completed trades only.</li><li>Balance is hidden for security. Tap eye to show or hide.</li><li>Transactions: tap Transactions tile to see history.</li><li>Reset PIN: tap gear at top, Reset PIN, Send Code to Telegram.</li><li>Withdraw to bank: coming soon.</li></ol><button data-open=settings>Back to Settings</button></div>
+<div class='card hidden' id=reset><h3>Reset PIN</h3><button id=sendCodeBtn>Send Code to Telegram</button><input id=rcode type=tel inputmode=numeric maxlength=6 placeholder='6-digit code from Telegram'><input id=newpin type=password inputmode=numeric maxlength=4 placeholder='New 4-digit PIN'><input id=newpin2 type=password inputmode=numeric maxlength=4 placeholder='Confirm new PIN'><button id=resetBtn>Reset PIN</button><button data-open=settings>Back to Settings</button><p class=msg id=rmsg></p></div>
+<div class=card id=topupcard><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button id=topupBtn>Pay Securely</button><p class=msg id=msg></p></div>
+<script>
+var tg=window.Telegram&&window.Telegram.WebApp?window.Telegram.WebApp:null;
+if(tg){tg.ready();tg.expand()}
+function el(id){return document.getElementById(id)}
+var balVal=0,balShown=false;
+function renderBal(){el('bal').innerText=balShown?'₦'+balVal.toLocaleString():'₦****';el('eye').innerText=balShown?'🙈':'👁'}
+function toggleBal(){balShown=!balShown;renderBal()}
+function show(id){
+ var pages=['air','dat','bet','cable','elec','exam','pin','hist','settings','help','reset','prestige'];
+ pages.forEach(function(x){var p=el(x);if(p)p.classList.add('hidden')});
+ var page=el(id);if(!page)return;
+ page.classList.remove('hidden');
+ if(id=='dat')loadPlans();
+ if(id=='hist')loadHistory();
+ if(id=='bet')loadBet();
+ if(id=='cable')loadCable();
+ if(id=='elec')loadElec();
+ if(id=='exam')loadExam();
+ setTimeout(function(){page.scrollIntoView({behavior:'smooth',block:'start'})},50);
+}
+function api(p,d){
+ d.initData=tg?tg.initData:'';
+ return fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(function(r){return r.json()});
+}
+function moneyNum(text){var m=String(text||'').replace(/,/g,'').match(/₦(\\d+)/);return m?Number(m[1]):0}
+function goTopup(need,label){
+ var card=el('topupcard');
+ if(card)card.scrollIntoView({behavior:'smooth',block:'start'});
+ if(need>0){el('amt').value=need;el('msg').innerHTML='<span class=topupmsg>Top up ₦'+need.toLocaleString()+' more'+(label?' to reach '+label:'')+' 👑</span>'}
+ else{el('msg').innerHTML='<span class=topupmsg>Top up your wallet to level up 👑</span>'}
+ setTimeout(function(){el('amt').focus()},600);
+}
+function prestigeNeed(){return moneyNum(el('pnext').innerText)}
+function bindLocked(){
+ var spent=moneyNum(el('pspent').innerText);
+ document.querySelectorAll('.benefit.locked').forEach(function(card){
+  card.onclick=function(){
+   var target=moneyNum(card.innerText);
+   var b=card.querySelector('b');
+   var label=b?b.innerText.replace(/[^A-Za-z ]/g,'').trim():'next level';
+   goTopup(Math.max(target-spent,0),label);
+  };
+ });
+}
+function renderPrestige(p){
+ if(!p)return;
+ el('plevel').innerText=p.icon+' You are a '+p.level+' Member';
+ el('pspent').innerText='Completed trades: ₦'+Number(p.spent).toLocaleString();
+ el('pfill').style.width=p.progress+'%';
+ el('pnext').innerText=p.next_level?('Spend ₦'+Number(p.remaining).toLocaleString()+' more to reach '+p.next_level):'Highest level reached 👑';
+ el('plevels').innerHTML=p.levels.map(function(l){return '<span>'+(l.unlocked?'✅':'👑')+'<br><b>'+l.name+'</b></span>'}).join('');
+ el('benefits').innerHTML=p.levels.map(function(l){
+  return '<div class="benefit '+(l.unlocked?'':'locked')+'"><b>'+l.icon+' '+l.name+'</b> '+(l.unlocked?'✅ Unlocked':'🔒 Locked')+'<br><small>Complete ₦'+Number(l.spend).toLocaleString()+' in successful trades</small><br>'+l.benefits.map(function(b){return '• '+b}).join('<br>')+'</div>';
+ }).join('');
+ bindLocked();
+}
+function load(){
+ return api('/api/me',{}).then(function(d){
+  balVal=Number(d.balance||0);renderBal();renderPrestige(d.prestige);return balVal;
+ }).catch(function(){return balVal});
+}
+function loadHistory(){
+ el('histlist').innerText='Loading...';
+ api('/api/history',{}).then(function(d){
+  if(!d.rows||!d.rows.length){el('histlist').innerText='No transaction yet.';return}
+  el('histlist').innerHTML=d.rows.map(function(r){
+   return '<div class=hist><b>'+r.kind+'</b> - ₦'+Number(r.amount).toLocaleString()+'<br>'+r.detail+'<br><small>'+r.when+' | Balance ₦****</small></div>';
+  }).join('');
+ });
+}
+function buyAir(){
+ el('amsg').innerText='Processing...';
+ api('/api/airtime',{network:el('anet').value,phone:el('aphone').value,amount:el('aamt').value,pin:el('apin').value}).then(function(d){
+  el('amsg').innerText=String(d.message||d.error||'').replace(/NGN ?/g,'₦');
+  el('apin').value='';load();
+ });
+}
+function loadPlans(){
+ el('dplan').innerHTML='<option>Loading...</option>';
+ api('/api/plans',{network:el('dnet').value}).then(function(d){
+  if(!d.plans||!d.plans.length){el('dplan').innerHTML='<option>No plans now</option>';el('dmsg').innerText=d.error||'No plans now';return}
+  el('dplan').innerHTML=d.plans.map(function(p){
+   return '<option value="'+p.code+'">₦'+Number(p.price).toLocaleString()+' - '+p.name.replace(/^₦[0-9,]+ - /,'')+'</option>';
+  }).join('');
+ });
+}
+function buyData(){
+ el('dmsg').innerText='Processing...';
+ api('/api/data',{network:el('dnet').value,plan:el('dplan').value,phone:el('dphone').value,pin:el('dpin').value}).then(function(d){
+  el('dmsg').innerText=String(d.message||d.error||'').replace(/NGN ?/g,'₦');
+  el('dpin').value='';load();
+ });
+}
+function copyText(t,msgId,okText){
+ if(navigator.clipboard){navigator.clipboard.writeText(t);el(msgId).innerText=okText}
+ else{el(msgId).innerText='Copy this: '+t}
+}
+function genPin(){
+ el('pbtn').disabled=true;el('pins').innerHTML='';el('pmsg').innerText='Generating... Do not close app.';
+ api('/api/airtimepin',{network:el('pnet').value,amount:el('pamt').value,quantity:el('pqty').value,pin:el('ppin').value}).then(function(d){
+  var text=String(d.message||d.error||'').replace(/NGN ?/g,'₦');
+  var found=text.match(/\\b\\d{12,20}\\b/g)||[];
+  if(found.length){
+   el('pins').innerHTML=found.map(function(p,i){
+    return '<div class=pinbox>'+p+'</div><button data-copy-pin="'+p+'">Copy PIN</button>';
+   }).join('');
+   document.querySelectorAll('[data-copy-pin]').forEach(function(b){
+    b.onclick=function(){copyText(b.getAttribute('data-copy-pin'),'pmsg','PIN copied. Paste it in dial code.')};
+   });
+   el('pmsg').innerText='PIN also sent to bot chat. Keep PIN secret.';
+  }else{el('pmsg').innerText=text}
+ }).catch(function(){
+  el('pmsg').innerText='Network error. Check balance and bot chat before trying again.';
+ }).then(function(){el('ppin').value='';el('pbtn').disabled=false;load()});
+}
+function loadBet(){
+ api('/api/betting/providers',{}).then(function(d){
+  el('bcomp').innerHTML=d.providers&&d.providers.length?d.providers.map(function(p){return '<option value="'+p.code+'">'+p.name+'</option>'}).join(''):'<option>No companies now</option>';
+ });
+}
+function verifyBet(){
+ el('bname').innerText='Verifying...';
+ api('/api/betting/verify',{company:el('bcomp').value,customer_id:el('bcust').value}).then(function(d){
+  el('bname').innerText=d.message||d.error||'';
+ });
+}
+function betTotal(){
+ var a=Number(el('bamt').value)||0,c=a<1000?20:50;
+ el('btotal').innerText=a?('₦'+a.toLocaleString()+' + ₦'+c+' charge = ₦'+(a+c).toLocaleString()):'';
+}
+function fundBet(){
+ el('bbtn').disabled=true;el('bmsg').innerText='Processing...';
+ var sel=el('bcomp');
+ api('/api/betting/fund',{company:sel.value,company_name:sel.options[sel.selectedIndex].text,customer_id:el('bcust').value,amount:el('bamt').value,pin:el('bpin').value}).then(function(d){
+  el('bmsg').innerText=d.message||d.error||'';
+ }).then(function(){el('bpin').value='';el('bbtn').disabled=false;load()});
+}
+function loadCable(){
+ api('/api/cable/providers',{}).then(function(d){
+  el('cprov').innerHTML=(d.providers||[]).map(function(p){return '<option value="'+p.code+'">'+p.name+'</option>'}).join('');
+  loadCablePackages();
+ });
+}
+function loadCablePackages(){
+ el('cpack').innerHTML='<option>Loading packages...</option>';el('ctotal').innerText='';
+ api('/api/cable/packages',{provider:el('cprov').value}).then(function(d){
+  if(!d.packages||!d.packages.length){el('cpack').innerHTML='<option>No packages now</option>';el('cmsg').innerText='No packages showing now. Try again.';return}
+  el('cpack').innerHTML=d.packages.map(function(p){
+   return '<option value="'+p.code+'" data-price="'+p.price+'">₦'+Number(p.price).toLocaleString()+' - '+p.name+'</option>';
+  }).join('');
+  cableTotal();
+ });
+}
+function verifyCable(){
+ el('cname').innerText='Verifying...';
+ api('/api/cable/verify',{provider:el('cprov').value,smartcard:el('ccard').value}).then(function(d){
+  el('cname').innerText=d.message||d.error||'';
+ });
+}
+function cableTotal(){
+ var o=el('cpack').options[el('cpack').selectedIndex];
+ if(!o||!o.getAttribute('data-price')){el('ctotal').innerText='';return}
+ var a=Number(o.getAttribute('data-price'));
+ el('ctotal').innerText='₦'+a.toLocaleString()+' + ₦50 charge = ₦'+(a+50).toLocaleString();
+}
+function buyCable(){
+ el('cbtn').disabled=true;el('cmsg').innerText='Processing... Do not pay again.';
+ var sel=el('cprov');
+ api('/api/cable/buy',{provider:sel.value,provider_name:sel.options[sel.selectedIndex].text,package:el('cpack').value,smartcard:el('ccard').value,phone:el('cphone').value,pin:el('cpin').value}).then(function(d){
+  el('cmsg').innerText=d.message||d.error||'';
+ }).then(function(){el('cpin').value='';el('cbtn').disabled=false;load()});
+}
+function loadElec(){
+ api('/api/electricity/companies',{}).then(function(d){
+  el('ecomp').innerHTML=(d.companies||[]).map(function(p){return '<option value="'+p.code+'">'+p.name+'</option>'}).join('');
+ });
+}
+function verifyMeter(){
+ el('ename').innerText='Verifying...';
+ api('/api/electricity/verify',{company:el('ecomp').value,meter_type:el('etype').value,meter_no:el('emeter').value}).then(function(d){
+  el('ename').innerText=d.message||d.error||'';
+ });
+}
+function elecTotal(){
+ var a=Number(el('eamt').value)||0;
+ el('etotal').innerText=a?('₦'+a.toLocaleString()+' + ₦50 charge = ₦'+(a+50).toLocaleString()):'';
+}
+function buyElec(){
+ el('ebtn').disabled=true;el('etoken').innerHTML='';el('emsg').innerText='Processing... Do not pay again.';
+ var sel=el('ecomp');
+ api('/api/electricity/buy',{company:sel.value,company_name:sel.options[sel.selectedIndex].text,meter_type:el('etype').value,meter_no:el('emeter').value,amount:el('eamt').value,phone:el('ephone').value,pin:el('epin').value}).then(function(d){
+  el('emsg').innerText=d.message||d.error||'';
+  if(d.token){
+   el('etoken').innerHTML='<div class=pinbox>'+d.token+'</div><button id=copyTokenBtn>Copy Token</button>';
+   el('copyTokenBtn').onclick=function(){copyText(d.token,'emsg','Token copied.')};
+  }
+ }).catch(function(){
+  el('emsg').innerText='Network error. Check balance and bot chat before trying again.';
+ }).then(function(){el('epin').value='';el('ebtn').disabled=false;load()});
+}
+function loadExam(){
+ api('/api/exam/packages',{}).then(function(d){
+  if(!d.packages||!d.packages.length){el('xpack').innerHTML='<option>No exam PINs now</option>';el('xmsg').innerText='No exam PINs showing now. Try again.';return}
+  el('xpack').innerHTML=d.packages.map(function(p){
+   return '<option value="'+p.code+'" data-price="'+p.price+'">₦'+Number(p.price).toLocaleString()+' - '+p.name+'</option>';
+  }).join('');
+  examTotal();
+ });
+}
+function examTotal(){
+ var o=el('xpack').options[el('xpack').selectedIndex];
+ if(!o||!o.getAttribute('data-price')){el('xtotal').innerText='';return}
+ var a=Number(o.getAttribute('data-price'));
+ el('xtotal').innerText='₦'+a.toLocaleString()+' + ₦200 charge = ₦'+(a+200).toLocaleString();
+}
+function buyExam(){
+ el('xbtn').disabled=true;el('xdetails').innerHTML='';el('xmsg').innerText='Processing... Do not pay again.';
+ api('/api/exam/buy',{package:el('xpack').value,phone:el('xphone').value,pin:el('xpin').value}).then(function(d){
+  el('xmsg').innerText=d.message||d.error||'';
+  if(d.details){
+   el('xdetails').innerHTML='<div class=pinbox>'+d.details+'</div><button id=copyExamBtn>Copy Exam PIN</button>';
+   el('copyExamBtn').onclick=function(){copyText(d.details,'xmsg','Exam PIN copied.')};
+  }
+ }).catch(function(){
+  el('xmsg').innerText='Network error. Check balance and bot chat before trying again.';
+ }).then(function(){el('xpin').value='';el('xbtn').disabled=false;load()});
+}
+function sendCode(){
+ el('rmsg').innerText='Sending code...';
+ api('/api/resetpin/request',{}).then(function(d){el('rmsg').innerText=d.message||d.error||''});
+}
+function resetPin(){
+ el('rmsg').innerText='Processing...';
+ api('/api/resetpin',{code:el('rcode').value,new_pin:el('newpin').value,confirm_pin:el('newpin2').value}).then(function(d){
+  el('rmsg').innerText=d.message||d.error||'';
+  el('rcode').value='';el('newpin').value='';el('newpin2').value='';
+ });
+}
+function watchTopup(start,amount){
+ el('msg').innerText='Waiting for payment confirmation...';
+ var n=0;
+ var t=setInterval(function(){
+  n++;
+  load().then(function(now){
+   if(now>=start+amount){clearInterval(t);el('msg').innerText='Top-up successful: ₦'+amount.toLocaleString();el('amt').value=''}
+   else if(n>=40){clearInterval(t);el('msg').innerText='If you paid, balance will update automatically.'}
+  });
+ },3000);
+}
+function topup(){
+ el('msg').innerText='Preparing...';
+ var amount=Number(el('amt').value);
+ load().then(function(start){
+  return api('/api/topup',{amount:amount}).then(function(d){
+   if(!d.ref){el('msg').innerText=d.error||'Top-up failed';return}
+   if(!d.public_key){el('msg').innerText='Payment not ready. Try again later.';return}
+   watchTopup(start,amount);
+   PaystackPop.setup({key:d.public_key,email:d.email,amount:d.amount*100,ref:d.ref,callback:function(){el('msg').innerText='Payment received. Crediting automatically...'}}).openIframe();
+  });
+ }).catch(function(){el('msg').innerText='Top-up failed. Try again.'});
+}
+document.querySelectorAll('[data-open]').forEach(function(item){
+ item.onclick=function(){show(item.getAttribute('data-open'))};
+});
+el('gearBtn').onclick=function(){show('settings')};
+el('eye').onclick=function(){toggleBal()};
+el('prestigeCard').onclick=function(){show('prestige')};
+el('prestigeTopupBtn').onclick=function(e){e.stopPropagation();goTopup(prestigeNeed(),'your next level')};
+el('prestigeTopupBtn2').onclick=function(){goTopup(prestigeNeed(),'your next level')};
+el('gamesTile').onclick=function(){alert('🎮 Games coming soon')};
+el('eventsTile').onclick=function(){alert('🎟️ Events tickets coming soon')};
+el('flightsTile').onclick=function(){alert('✈️ Flights coming soon')};
+el('airBtn').onclick=buyAir;
+el('dnet').onchange=loadPlans;
+el('dataBtn').onclick=buyData;
+el('bverifyBtn').onclick=verifyBet;
+el('bamt').oninput=betTotal;
+el('bbtn').onclick=fundBet;
+el('cprov').onchange=loadCablePackages;
+el('cverifyBtn').onclick=verifyCable;
+el('cpack').onchange=cableTotal;
+el('cbtn').onclick=buyCable;
+el('everifyBtn').onclick=verifyMeter;
+el('eamt').oninput=elecTotal;
+el('ebtn').onclick=buyElec;
+el('xpack').onchange=examTotal;
+el('xbtn').onclick=buyExam;
+el('pbtn').onclick=genPin;
+el('sendCodeBtn').onclick=sendCode;
+el('resetBtn').onclick=resetPin;
+el('topupBtn').onclick=topup;
+(function(){
+ var phrases=['Airtime in seconds ⚡','Cheap data, instant delivery 📶','Fund betting wallet fast 🎯','Pay bills without stress 🌍','Level up with Prestige 👑'];
+ var i=0,sub=el('sub');
+ setInterval(function(){
+  sub.style.opacity=0;
+  setTimeout(function(){i=(i+1)%phrases.length;sub.innerText=phrases[i];sub.style.opacity=1},350);
+ },2600);
+})();
+if(location.hash=='#bet')show('bet');
+if(location.hash=='#cable')show('cable');
+if(location.hash=='#elec')show('elec');
+if(location.hash=='#exam')show('exam');
+load();setInterval(load,10000);
+</script></body></html>"""
 def clean_msg(t):return str(t).replace("NGN ","₦").replace("NGN","₦")
 def ask_pin(chat,uid,purchase,summary):
  if has_pin(uid):
@@ -246,7 +553,7 @@ def handle_callback(cb):
   edit(chat,mid,menu_text(uid),menu_buttons())
  elif data=="prestige":
   state.pop(uid,None);b=[]
-  if PUBLIC_URL:b.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
+  if PUBLIC_URL:b.append([{"text":"Open Bills World App","web_app":{"url":app_url()}}])
   b.append(BACK_MENU[0]);edit(chat,mid,prestige_text(uid),b)
  elif data=="history":
   state.pop(uid,None);edit(chat,mid,history_text(uid),BACK_MENU)
@@ -256,14 +563,14 @@ def handle_callback(cb):
   state.pop(uid,None);edit(chat,mid,HELP_TEXT,BACK_SETTINGS)
  elif data=="airtimepin":
   state.pop(uid,None);b=[]
-  if PUBLIC_URL:b.append([{"text":"Open Bills World App","web_app":{"url":PUBLIC_URL+"/app"}}])
+  if PUBLIC_URL:b.append([{"text":"Open Bills World App","web_app":{"url":app_url()}}])
   b.append(BACK_MENU[0]);edit(chat,mid,"Airtime PIN Generator\n\nGenerate recharge PIN code to load later or sell.\n\nOpen Bills World App and tap Airtime PIN.",b)
  elif data=="resetpin":
   send_reset_code(uid);state[uid]={"step":"reset_code"}
   send(chat,"Reset PIN\n\nI sent a 6-digit code to your Telegram. Enter the code here:")
  elif data=="topup":
   state.pop(uid,None);b=[]
-  if PUBLIC_URL:b.append([{"text":"Open Bills World App to Top Up","web_app":{"url":PUBLIC_URL+"/app"}}])
+  if PUBLIC_URL:b.append([{"text":"Open Bills World App to Top Up","web_app":{"url":app_url()}}])
   b.append(BACK_MENU[0]);edit(chat,mid,"Top up inside Bills World App.\n\nTap below, enter amount, tap Pay Securely. Wallet credits automatically.",b)
  elif data in ("withdraw","wdconfirm") or data.startswith("wdbank:"):
   state.pop(uid,None);edit(chat,mid,"Withdraw to bank is coming soon.\n\nWallet balance: ₦****\nChoose service:",menu_buttons())
@@ -280,19 +587,19 @@ def handle_callback(cb):
   b.append(BACK_DATA[0]);edit(chat,mid,"Choose "+NETWORKS[code]+" data plan:",b)
  elif data=="betting":
   state.pop(uid,None);b=[]
-  if PUBLIC_URL:b.append([{"text":"🎰 Open Betting","web_app":{"url":PUBLIC_URL+"/app#bet"}}])
+  if PUBLIC_URL:b.append([{"text":"🎰 Open Betting","web_app":{"url":app_url("#bet")}}])
   b.append(BACK_MENU[0]);edit(chat,mid,"🎰 Betting Funding\n\nTap below, it will open Betting directly inside Bills World App.",b)
  elif data=="cabletv":
   state.pop(uid,None);b=[]
-  if PUBLIC_URL:b.append([{"text":"📺 Open Cable TV","web_app":{"url":PUBLIC_URL+"/app#cable"}}])
+  if PUBLIC_URL:b.append([{"text":"📺 Open Cable TV","web_app":{"url":app_url("#cable")}}])
   b.append(BACK_MENU[0]);edit(chat,mid,"📺 Cable TV\n\nCharge is ₦50.\n\nTap below, it will open Cable TV directly inside Bills World App.",b)
  elif data=="electricity":
   state.pop(uid,None);b=[]
-  if PUBLIC_URL:b.append([{"text":"💡 Open Electricity","web_app":{"url":PUBLIC_URL+"/app#elec"}}])
+  if PUBLIC_URL:b.append([{"text":"💡 Open Electricity","web_app":{"url":app_url("#elec")}}])
   b.append(BACK_MENU[0]);edit(chat,mid,"💡 Electricity\n\nPrepaid and Postpaid. Charge is ₦50.\n\nTap below, it will open Electricity directly inside Bills World App.",b)
  elif data=="exams":
   state.pop(uid,None);b=[]
-  if PUBLIC_URL:b.append([{"text":"🎓 Open Exam PINs","web_app":{"url":PUBLIC_URL+"/app#exam"}}])
+  if PUBLIC_URL:b.append([{"text":"🎓 Open Exam PINs","web_app":{"url":app_url("#exam")}}])
   b.append(BACK_MENU[0]);edit(chat,mid,"🎓 Exam PINs\n\nWAEC and other exam PINs. Charge is ₦200.\n\nTap below, it will open Exam PINs directly inside Bills World App. PIN will also be sent to this chat.",b)
  elif data.startswith("plan:"):
   parts=data.split(":");code=parts[1];plan_code=parts[2]
@@ -357,7 +664,7 @@ def poll():
 class Handler(BaseHTTPRequestHandler):
  def reply(self,code,body,ctype="application/json"):
   data=body.encode() if isinstance(body,str) else body
-  self.send_response(code);self.send_header("Content-Type",ctype);self.end_headers();self.wfile.write(data)
+  self.send_response(code);self.send_header("Content-Type",ctype);self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(data)
  def do_GET(self):
   if self.path.startswith("/app"):self.reply(200,APP_HTML,"text/html; charset=utf-8");return
   self.reply(200,"Bills World running","text/plain; charset=utf-8")
