@@ -1,71 +1,125 @@
-import os,time,uuid,math,requests
-from wallet import bal,add_balance,deduct_balance
+import os,time,uuid,requests
+from wallet import bal,deduct_balance,add_balance
+
 VTU_USER_ID=os.environ.get("VTU_USER_ID","")
 VTU_API_KEY=os.environ.get("VTU_API_KEY","")
 CK="https://www.nellobytesystems.com"
-NETWORKS={"01":"MTN","02":"Glo","03":"9mobile","04":"Airtel"}
 cache={"t":0,"plans":[]}
+NET_NAMES={
+ "01":["mtn","01","1"],
+ "02":["glo","02","2"],
+ "03":["9mobile","etisalat","t2","03","3"],
+ "04":["【entity-airtel¦canonical_name=AIRTEL】","04","4"],
+}
+
 def selling_price(cost):
- return int(math.ceil(float(cost)*1.20))
+    # Exact 20%, no rounding to 50
+    return int(round(float(cost)*1.20))
+
+def _pick(d,words):
+    keys={str(k).lower():k for k in d}
+    for w in words:
+        for lk,k in keys.items():
+            if w==lk or w in lk:
+                return d[k]
+    return None
+
 def find_plans(obj,network=""):
- found=[]
- if isinstance(obj,dict):
-  keys={str(k).lower():k for k in obj}
-  pk=next((keys[k] for k in keys if "price" in k or k in ("amount","cost")),None)
-  ck=next((keys[k] for k in keys if "product_code" in k or k in ("code","dataplan","plan_code","id")),None)
-  nk=next((keys[k] for k in keys if "product_name" in k or k in ("name","plan","description","title")),None)
-  netk=next((keys[k] for k in keys if "network" in k),None)
-  if pk and ck and nk:
-   try:
-    cost=float(str(obj[pk]).replace(",","").replace("NGN","").replace("₦",""))
-    if cost>0:
-     found.append({"network":str(obj.get(netk,network)) if netk else network,"code":str(obj[ck]),"name":str(obj[nk]),"cost":cost,"price":selling_price(cost)})
-   except Exception:
-    pass
-  for k,v in obj.items():
-   found+=find_plans(v,str(k))
- elif isinstance(obj,list):
-  for x in obj:
-   found+=find_plans(x,network)
- return found
+    found=[]
+    if isinstance(obj,dict):
+        price=_pick(obj,["product_amount","price","amount","cost"])
+        code=_pick(obj,["product_code","dataplan","plan_code","code","product_id","id"])
+        name=_pick(obj,["product_name","name","description","title","plan"])
+        net=_pick(obj,["network","mobile_network"])
+        if price is not None and code is not None and name is not None:
+            try:
+                cost=float(str(price).replace(",","").replace("₦","").replace("NGN","").strip())
+                if cost>0:
+                    found.append({
+                        "network":str(net if net is not None else network),
+                        "code":str(code),
+                        "name":str(name),
+                        "cost":cost,
+                        "price":selling_price(cost),
+                    })
+            except Exception:
+                pass
+        for k,v in obj.items():
+            found+=find_plans(v,str(k))
+    elif isinstance(obj,list):
+        for x in obj:
+            found+=find_plans(x,network)
+    return found
+
 def get_plans(force=False):
- if not force and time.time()-cache["t"]<300 and cache["plans"]:
-  return cache["plans"]
- try:
-  r=requests.get(CK+"/APIDatabundlePlansV3.asp",params={"UserID":VTU_USER_ID},timeout=20)
-  plans=find_plans(r.json())
- except Exception:
-  plans=[]
- unique={}
- for p in plans:
-  key=(p["network"].lower(),p["code"])
-  if key not in unique or p["cost"]<unique[key]["cost"]:
-   unique[key]=p
- if unique:
-  cache["plans"]=sorted(unique.values(),key=lambda x:x["price"])
-  cache["t"]=time.time()
- return cache["plans"]
+    if not force and cache["plans"] and time.time()-cache["t"]<300:
+        return cache["plans"]
+    try:
+        r=requests.get(CK+"/APIDatabundlePlansV3.asp",
+                       params={"UserID":VTU_USER_ID},timeout=25)
+        print("Data plans API status:",r.status_code,flush=True)
+        data=r.json()
+        plans=find_plans(data)
+        unique={}
+        for p in plans:
+            key=(p["network"].lower(),p["code"],p["name"].lower())
+            unique[key]=p
+        plans=sorted(unique.values(),key=lambda x:x["price"])
+        print("Data plans loaded:",len(plans),flush=True)
+        for code in NET_NAMES:
+            print("Plans",code,len([p for p in plans if plan_matches(p,code)]),flush=True)
+        if plans:
+            cache["plans"]=plans
+            cache["t"]=time.time()
+        return cache["plans"] if cache["plans"] else plans
+    except Exception as e:
+        print("Data plans error:",type(e).__name__,str(e)[:200],flush=True)
+        return cache["plans"]
+
 def plan_matches(plan,code):
- n=str(plan["network"]).lower()
- names={"01":["01","1","mtn"],"02":["02","2","glo"],"03":["03","3","9mobile","etisalat","t2"],"04":["04","4","airtel"]}
- return any(x==n or x in n for x in names[code])
+    n=str(plan.get("network","")).lower()
+    return any(x==n or x in n for x in NET_NAMES.get(code,[]))
+
 def plans_for(code):
- return [p for p in get_plans() if plan_matches(p,code)]
+    plans=[p for p in get_plans() if plan_matches(p,code)]
+    if not plans:
+        plans=[p for p in get_plans(force=True) if plan_matches(p,code)]
+    return plans
+
+def delivered(result):
+    s=str(result).upper()
+    return ("ORDER_COMPLETED" in s or "ORDER_RECEIVED" in s
+            or '"STATUS": "ORDER_COMPLETED"' in s)
+
 def buy_data(uid,network,plan_code,phone):
- fresh=[p for p in get_plans(force=True) if plan_matches(p,network) and p["code"]==str(plan_code)]
- if not fresh:
-  return {"error":"Plan no longer available. Open Buy Data again."}
- p=fresh[0];price=int(p["price"])
- if bal(uid)<price:
-  return {"error":"Insufficient balance. Price is NGN {:,}. Your balance is NGN {:,}. Top up first.".format(price,bal(uid))}
- deduct_balance(uid,price)
- try:
-  r=requests.get(CK+"/APIDatabundleV1.asp",params={"UserID":VTU_USER_ID,"APIKey":VTU_API_KEY,"MobileNetwork":network,"DataPlan":plan_code,"MobileNumber":phone,"RequestID":uuid.uuid4().hex[:20],"CallBackURL":"https://example.com/callback"},timeout=30)
-  result=r.json()
- except Exception:
-  result={}
- s=str(result).upper()
- if "ORDER_COMPLETED" in s or "ORDER_RECEIVED" in s:
-  return {"message":"Delivered: {} to {}\nCharged: NGN {:,}\nBalance left: NGN {:,}".format(p["name"],phone,price,bal(uid))}
- add_balance(uid,price)
- return {"error":"Data delivery failed. Your NGN {:,} was refunded. Balance: NGN {:,}".format(price,bal(uid))}
+    fresh=[p for p in get_plans(force=True)
+           if plan_matches(p,network) and p["code"]==str(plan_code)]
+    if not fresh:
+        return {"error":"Plan no longer available. Open Buy Data again."}
+    plan=fresh[0]
+    price=int(plan["price"])
+    if bal(uid)<price:
+        return {"error":"Insufficient balance. Price is ₦{:,}. Top up first.".format(price)}
+    if not deduct_balance(uid,price):
+        return {"error":"Insufficient balance. Top up first."}
+    try:
+        r=requests.get(CK+"/APIDatabundleV1.asp",params={
+            "UserID":VTU_USER_ID,
+            "APIKey":VTU_API_KEY,
+            "MobileNetwork":network,
+            "DataPlan":plan_code,
+            "MobileNumber":phone,
+            "RequestID":uuid.uuid4().hex[:20],
+            "CallBackURL":"https://example.com/callback",
+        },timeout=35)
+        result=r.json()
+        print("Buy data result:",str(result)[:300],flush=True)
+    except Exception as e:
+        add_balance(uid,price)
+        print("Buy data error:",type(e).__name__,flush=True)
+        return {"error":"Data delivery failed. ₦{:,} refunded to wallet.".format(price)}
+    if delivered(result):
+        return {"message":"Data delivered: {} to {}\nCharged: ₦{:,}".format(
+            plan["name"],phone,price)}
+    add_balance(uid,price)
+    return {"error":"Data delivery failed. ₦{:,} refunded to wallet.".format(price)}
