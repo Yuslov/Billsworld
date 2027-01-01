@@ -12,7 +12,8 @@ VTU_API_KEY=env("VTU_API_KEY","CLUBKONNECT_API_KEY","NELLOBYTE_API_KEY","API_KEY
 CK="https://www.nellobytesystems.com"
 REST="https://api.nellobytesystems.com/v1"
 cache={"t":0,"plans":[]}
-NET_WORDS={"01":["mtn"],"02":["glo"],"03":["9mobile","etisalat"],"04":[" airtel"]}
+NET_WORDS={"01":["mtn"],"02":["glo"],"03":["9mobile","etisalat"],"04":[" 【entity-airtel¦canonical_name=AIRTEL】"]}
+KNOWN=["mtn","glo","9mobile","etisalat","【entity-airtel¦canonical_name=AIRTEL】"]
 
 def selling_price(cost):
     return int(round(float(cost)*1.20))
@@ -33,47 +34,42 @@ def find_plans(obj,network=""):
         code=_pick(obj,["product_code","dataplan","plan_code","code"])
         name=_pick(obj,["product_name","name","description","title"])
         net=_pick(obj,["mobile_network","network","network_name"])
+        use_net=str(net) if isinstance(net,str) and net else network
         if price is not None and code is not None and name is not None:
             try:
                 cost=float(str(price).replace(",","").replace("₦","").replace("NGN","").strip())
                 if cost>0:
-                    found.append({"network":str(net if net is not None else network),
-                                  "code":str(code),"name":str(name),
-                                  "cost":cost,"price":selling_price(cost)})
+                    found.append({"network":use_net,"code":str(code),
+                                  "name":str(name),"cost":cost,
+                                  "price":selling_price(cost)})
             except Exception:pass
-        for k,v in obj.items():found+=find_plans(v,str(k))
+        for k,v in obj.items():
+            key=str(k).lower()
+            next_net=str(k) if any(w in key for w in KNOWN) else network
+            found+=find_plans(v,next_net)
     elif isinstance(obj,list):
         for x in obj:found+=find_plans(x,network)
     return found
 
 def load_from_api():
-    print("Data env user set:",bool(VTU_USER_ID),"key set:",bool(VTU_API_KEY),flush=True)
     headers={"Authorization":"Bearer "+VTU_API_KEY,"X-User-ID":VTU_USER_ID,
              "Accept":"application/json"}
-    routes=["/databundle/plans","/data/plans","/mobile-data/plans",
-            "/catalogue/databundle","/catalog/databundle","/databundle",
-            "/data","/products/databundle","/plans/databundle"]
-    for route in routes:
-        try:
-            r=requests.get(REST+route,headers=headers,timeout=20)
-            print("REST plans",route,r.status_code,r.text[:120],flush=True)
-            if r.status_code==200:
-                plans=find_plans(r.json())
-                if plans:return plans
-        except Exception as e:
-            print("REST plans error",route,type(e).__name__,flush=True)
-    urls=[(CK+"/APIDatabundlePlansV3.asp",{"UserID":VTU_USER_ID}),
-          (CK+"/APIDatabundlePlansV3.asp",{"UserID":VTU_USER_ID,"APIKey":VTU_API_KEY}),
-          (CK+"/APIDatabundlePlansV2.asp",{"UserID":VTU_USER_ID})]
-    for url,params in urls:
-        try:
-            r=requests.get(url,params=params,timeout=25)
-            print("Legacy plans",url.split("/")[-1],r.status_code,r.text[:160],flush=True)
+    try:
+        r=requests.get(REST+"/databundle/plans",headers=headers,timeout=25)
+        print("REST plans",r.status_code,flush=True)
+        if r.status_code==200:
             plans=find_plans(r.json())
             if plans:return plans
-        except Exception as e:
-            print("Legacy plans error",type(e).__name__,flush=True)
-    return []
+    except Exception as e:
+        print("REST plans error",type(e).__name__,flush=True)
+    try:
+        r=requests.get(CK+"/APIDatabundlePlansV3.asp",
+                       params={"UserID":VTU_USER_ID},timeout=25)
+        print("Legacy plans",r.status_code,flush=True)
+        return find_plans(r.json())
+    except Exception as e:
+        print("Legacy plans error",type(e).__name__,flush=True)
+        return []
 
 def get_plans(force=False):
     if not force and cache["plans"] and time.time()-cache["t"]<300:
