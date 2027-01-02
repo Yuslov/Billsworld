@@ -6,7 +6,7 @@ import os, json, time, requests
 
 UPSTASH_URL = os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
 UPSTASH_TOKEN = os.environ["UPSTASH_REDIS_REST_TOKEN"]
-DB_KEY = "billsworld:db:v1"
+DB_KEY = "billsworld:db:test"
 
 def _redis(*args):
     r = requests.post(
