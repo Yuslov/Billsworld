@@ -16,6 +16,7 @@ try:
 except Exception:
  def deduct_balance(uid,amount):add_balance(uid,-int(amount))
 BOT_TOKEN=os.environ.get("BOT_TOKEN","")
+OWNER_ID=os.environ.get("OWNER_ID","")
 PAYSTACK_SECRET=os.environ.get("PAYSTACK_SECRET","")
 PAYSTACK_PUBLIC_KEY=os.environ.get("PAYSTACK_PUBLIC_KEY","")
 PUBLIC_URL=os.environ.get("RENDER_EXTERNAL_URL","").rstrip("/")
@@ -124,6 +125,33 @@ def menu_text(uid,shown=False):
  return "Bills World\nWallet balance: "+b+"\n{} Prestige: {}\n\nChoose service:".format(p["icon"],p["level"])
 def settings_buttons():
  return [[{"text":"Help","callback_data":"help"}],[{"text":"Reset PIN","callback_data":"resetpin"}],[{"text":"Back","callback_data":"menu"}]]
+# ADMIN
+def record_user(user):
+ uid=str(user.get("id",""))
+ if not uid:return
+ users=DB.setdefault("users",{})
+ if uid not in users:
+  users[uid]={"name":user.get("first_name",""),"username":user.get("username",""),"date":int(time.time())}
+  save()
+  if OWNER_ID and uid!=OWNER_ID:
+   send(OWNER_ID,"New Bills World signup\n\nName: {}\nUsername: @{}\nID: {}\nDate: {}".format(users[uid]["name"],users[uid]["username"] or "none",uid,time.strftime("%d %b %Y %H:%M",time.gmtime(users[uid]["date"]+3600))))
+def admin_users_text():
+ users=DB.setdefault("users",{})
+ if not users:return "Users\n\nNo signup recorded yet."
+ lines=["Users: {:,}".format(len(users)),""]
+ for uid,u in list(users.items())[-30:]:
+  lines.append("{} (@{}) - {}".format(u.get("name",""),u.get("username") or "none",uid))
+ return "\n".join(lines)
+def admin_stats_text():
+ users=DB.setdefault("users",{})
+ topup=0;trades=0;trade_count=0
+ for uid in users:
+  for r in get_history(uid):
+   amt=int(r.get("amount",0) or 0)
+   if r.get("kind")=="Top Up":topup+=amt
+   if r.get("kind") in ("Buy Airtime","Buy Data","Airtime PIN","Betting","Cable TV","Electricity","Exam PIN"):
+    trades+=amt;trade_count+=1
+ return "Bills World Stats\n\nTotal users: {:,}\nTotal top-up: \u20a6{:,}\nTotal trades: \u20a6{:,}\nTrade count: {:,}".format(len(users),topup,trades,trade_count)
 def menu(chat,uid):
  if not DB_OK:send(chat,"Wallet temporarily unavailable. Try again shortly.");return
  send(chat,menu_text(uid),menu_buttons())
@@ -156,10 +184,13 @@ def valid_user(init_data):
   return str(json.loads(pairs["user"])["id"])
  except Exception:return None
 APP_HTML="""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><script src='https://telegram.org/js/telegram-web-app.js'></script><script src='https://js.paystack.co/v1/inline.js'></script><style>
-*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px;margin:0}
-.top{display:flex;justify-content:space-between;align-items:flex-start}h1{font-size:30px;margin:6px 0}
+*{box-sizing:border-box}body{font-family:Arial;background:#06110b;color:#fff;padding:18px 18px 60px;margin:0;min-height:100vh}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+body.light{background:#eef7f0;color:#06110b}
+body.light .card,body.light .tile{background:#fff;color:#06110b}
+body.light .bal{color:#06110b}h1{font-size:30px;margin:6px 0}
 .sub{color:#9fd8b4;min-height:22px;transition:opacity .35s ease}
-.gear{width:42px;height:42px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0;color:#fff}
+.gear{width:42px;height:42px;flex:0 0 42px;padding:0;border-radius:50%;background:#0e2417;border:1px solid #1d5c38;font-size:20px;margin:0;color:#fff}
 .msgrow{display:flex;align-items:center;gap:10px}
 .worldwrap{position:relative;width:58px;height:58px;flex:0 0 58px;pointer-events:none}
 .world{position:absolute;left:50%;top:50%;font-size:36px;transform:translate(-50%,-50%);animation:worldspin 9s linear infinite}
@@ -217,10 +248,13 @@ input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;
 <div class=tile data-open=pin>Airtime PIN<small>Generate code to sell or load</small></div>
 <div class=tile data-open=hist>Transactions<small>See your history</small></div>
 <div class=tile data-open=prestige>👑 Prestige<small>See your level and benefits</small></div>
-<div class=tile id=gamesTile>🎮 Games<small>Play and win, coming soon</small></div>
+<div class=tile id=gamesTile>🎮 Games<small>Lagos Life and other games</small></div>
+<div class=tile data-open=vatar>💱 Trade Vatar<small>Buy Vatar / Sell Vatar</small></div>
 <div class=tile id=eventsTile>🎟️ Events<small>Tickets, coming soon</small></div>
 <div class=tile id=flightsTile>✈️ Flights<small>Book trips, coming soon</small></div>
 </div>
+<div class='card hidden' id=vatar><h3>💱 Trade Vatar</h3><p class=msg>Buy Vatar for Lagos Life, or sell your Vatar here.</p><button id=buyVatarBtn>Buy Vatar</button><button id=sellVatarBtn>Sell Vatar</button><p class=msg id=vatarmsg></p></div>
+<div class='card hidden' id=games><h3>🎮 Games</h3><p class=msg>Lagos Life and other games coming here.</p><button data-open=vatar>💱 Trade Vatar</button></div>
 <div class='card hidden' id=prestige><h3>👑 Prestige Level Benefits</h3><p class=msg>Rewards are reviewed only after you complete a level through successful trades.</p><p class=msg id=prestigeMsg></p><div id=benefits>Loading...</div><button id=prestigeTopupBtn>Top Up Wallet</button></div>
 <div class='card hidden' id=air><h3>Buy Airtime</h3><select id=anet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> Airtel</option></select><input id=aphone type=tel placeholder=Phone><input id=aamt type=number placeholder=Amount><input id=apin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=airBtn>Buy Airtime Now</button><p class=msg id=amsg></p></div>
 <div class='card hidden' id=dat><h3>Buy Data</h3><select id=dnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04> Airtel</option></select><select id=dplan><option>Loading plans...</option></select><input id=dphone type=tel placeholder=Phone><input id=dpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=dataBtn>Buy Data Now</button><p class=msg id=dmsg></p></div>
@@ -230,10 +264,14 @@ input,select{width:100%;padding:15px;border-radius:12px;border:0;font-size:16px;
 <div class='card hidden' id=exam><h3>🎓 Exam PINs</h3><p class=msg>Charge is ₦200. PIN will show here and also be sent to bot chat. Keep PIN secret.</p><select id=xpack><option>Loading exam PINs...</option></select><p class=msg id=xtotal></p><input id=xphone type=tel placeholder='Phone number'><input id=xpin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=xbtn>Buy Exam PIN</button><div id=xdetails></div><p class=msg id=xmsg></p></div>
 <div class='card hidden' id=pin><h3>Airtime PIN Generator</h3><p class=msg>Generate recharge PIN code to load later or sell. Use Copy PIN button.</p><select id=pnet><option value=01>MTN</option><option value=02>Glo</option><option value=03>9mobile</option><option value=04>Airtel</option></select><select id=pamt><option value=100>₦100</option><option value=200>₦200</option><option value=500>₦500</option><option value=1000>₦1,000</option></select><select id=pqty><option value=1>1 code</option><option value=2>2 codes</option><option value=5>5 codes</option><option value=10>10 codes</option></select><input id=ppin type=password inputmode=numeric maxlength=4 placeholder='4-digit PIN'><button id=pbtn>Generate Airtime PIN</button><div id=pins></div><p class=msg id=pmsg></p></div>
 <div class='card hidden' id=hist><h3>Transactions</h3><div id=histlist class=msg>Loading...</div></div>
-<div class='card hidden' id=settings><h3>Settings</h3><button data-open=help>Help</button><button data-open=reset>Reset PIN</button></div>
+<div class='card hidden' id=settings><h3>Settings</h3><button id=themeBtn>🌙 / ☀️ Change Theme</button><button data-open=help>Help</button><button data-open=support>Support</button><button data-open=reset>Reset PIN</button></div>
 <div class='card hidden' id=help><h3>Help</h3><ol><li>Top Up Wallet: enter amount below, tap Pay Securely.</li><li>Buy Airtime: choose network, enter phone, amount and PIN.</li><li>Buy Data: choose network and plan, enter phone and PIN.</li><li>Airtime PIN: generate code, tap Copy PIN, or use PIN sent to bot chat. Keep PIN secret.</li><li>Betting: verify Customer ID before funding.</li><li>Cable TV: verify Smartcard / IUC before paying. Charge is ₦50.</li><li>Electricity: verify meter before paying. Charge is ₦50. Prepaid token shows in app and bot chat.</li><li>Exam PINs: choose exam PIN, enter phone and PIN. Charge is ₦200. PIN shows in app and bot chat.</li><li>Prestige level rises from completed trades only.</li><li>Balance is hidden for security. Tap eye to show or hide.</li><li>Transactions: tap Transactions tile to see history.</li><li>Reset PIN: tap gear at top, Reset PIN, Send Code to Telegram.</li><li>Withdraw to bank: coming soon.</li></ol><button data-open=settings>Back to Settings</button></div>
 <div class='card hidden' id=reset><h3>Reset PIN</h3><button id=sendCodeBtn>Send Code to Telegram</button><input id=rcode type=tel inputmode=numeric maxlength=6 placeholder='6-digit code from Telegram'><input id=newpin type=password inputmode=numeric maxlength=4 placeholder='New 4-digit PIN'><input id=newpin2 type=password inputmode=numeric maxlength=4 placeholder='Confirm new PIN'><button id=resetBtn>Reset PIN</button><button data-open=settings>Back to Settings</button><p class=msg id=rmsg></p></div>
 <div class=card id=topupcard><h3>Top Up Wallet</h3><input id=amt type=number placeholder=Amount><button id=topupBtn>Pay Securely</button><p class=msg id=msg></p></div>
+<div class=card id=withdrawcard><h3>Withdraw</h3><p class=msg>Withdraw to bank is coming soon.</p><button data-open=withdraw>Withdraw to Bank</button></div>
+<div class='card hidden' id=withdraw><h3>Withdraw to Bank</h3><p class=msg>Coming soon. Your wallet balance is safe.</p></div>
+<div class=card id=supportcard><h3>Support</h3><p class=msg>Need help with payment, data, airtime or Vatar?</p><button data-open=support>Contact Support</button></div>
+<div class='card hidden' id=support><h3>Support</h3><p class=msg>Send your problem to Bills World support in the bot chat. Add your transaction time and amount. Do not send your PIN to anybody.</p><button data-open=help>Open Help</button></div>
 <script>
 var tg=window.Telegram&&window.Telegram.WebApp?window.Telegram.WebApp:null;
 if(tg){tg.ready();tg.expand()}
@@ -242,7 +280,7 @@ var balVal=0,balShown=false;
 function renderBal(){el('bal').innerText=balShown?'₦'+balVal.toLocaleString():'₦****';el('eye').innerText=balShown?'🙈':'👁'}
 function toggleBal(){balShown=!balShown;renderBal()}
 function show(id){
- var pages=['air','dat','bet','cable','elec','exam','pin','hist','settings','help','reset','prestige'];
+ var pages=['air','dat','bet','cable','elec','exam','pin','hist','settings','help','reset','prestige','vatar','games','withdraw','support'];
  pages.forEach(function(x){var p=el(x);if(p)p.classList.add('hidden')});
  var page=el(id);if(!page)return;
  page.classList.remove('hidden');
@@ -498,11 +536,15 @@ document.querySelectorAll('[data-open]').forEach(function(item){
  item.onclick=function(){show(item.getAttribute('data-open'))};
 });
 el('gearBtn').onclick=function(){show('settings')};
+if(localStorage.getItem('bw_theme')=='light')document.body.classList.add('light');
+el('themeBtn').onclick=function(){document.body.classList.toggle('light');localStorage.setItem('bw_theme',document.body.classList.contains('light')?'light':'dark')};
 el('eye').onclick=function(){toggleBal()};
 el('prestigeCard').onclick=function(){show('prestige')};
 el('prestigeBtn').onclick=function(e){e.stopPropagation();show('prestige')};
 el('prestigeTopupBtn').onclick=function(){goTopup()};
-el('gamesTile').onclick=function(){alert('🎮 Games coming soon')};
+el('gamesTile').onclick=function(){show('games')};
+el('buyVatarBtn').onclick=function(){el('vatarmsg').innerText='Buy Vatar: tell Support how much Vatar you want.'};
+el('sellVatarBtn').onclick=function(){el('vatarmsg').innerText='Sell Vatar: tell Support how much Vatar you want to sell.'};
 el('eventsTile').onclick=function(){alert('🎟️ Events tickets coming soon')};
 el('flightsTile').onclick=function(){alert('✈️ Flights coming soon')};
 el('airBtn').onclick=buyAir;
@@ -623,7 +665,11 @@ def handle_message(msg):
  uid=str(msg["from"]["id"]);chat=msg["chat"]["id"];text=msg.get("text","").strip()
  if text.startswith("/myid"):send(chat,"Your Telegram ID: "+uid);return
  if not DB_OK:send(chat,"Wallet temporarily unavailable.");return
- if text.startswith("/start"):state.pop(uid,None);menu(chat,uid);return
+ if text.startswith("/users"):
+  send(chat,admin_users_text() if OWNER_ID and uid==OWNER_ID else "Not available.");return
+ if text.startswith("/stats"):
+  send(chat,admin_stats_text() if OWNER_ID and uid==OWNER_ID else "Not available.");return
+ if text.startswith("/start"):record_user(msg["from"]);state.pop(uid,None);menu(chat,uid);return
  if text.startswith("/prestige"):state.pop(uid,None);send(chat,prestige_text(uid),BACK_MENU);return
  if text.startswith("/history"):state.pop(uid,None);send(chat,history_text(uid),BACK_MENU);return
  if text.startswith("/help"):state.pop(uid,None);send(chat,HELP_TEXT,BACK_SETTINGS);return
